@@ -1,0 +1,106 @@
+name: Build Linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mcp]
+    paths-ignore: ['**.md', 'LICENSES/**', '.github/workflows/build-windows.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04   # Qt 5.15.3, GCC 11, glibc 2.35: same as the official release
+    timeout-minutes: 90
+    env:
+      QT_SELECT: qt5
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
+      TOOLS_DIR: ${{ github.workspace }}/.tools
+      DIST_DIR: ${{ github.workspace }}/dist/ci
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            build-essential ccache file xvfb xauth desktop-file-utils zlib1g-dev \
+            qtbase5-dev qttools5-dev-tools libqt5svg5-dev qtmultimedia5-dev \
+            libqt5multimedia5-plugins libqt5serialport5-dev
+          # ccache's g++ goes first, so qmake and make use it without changes
+          echo /usr/lib/qt5/bin >> "$GITHUB_PATH"
+          echo /usr/lib/ccache  >> "$GITHUB_PATH"
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-linux-
+
+      - name: Toolchain versions
+        run: |
+          command -v g++
+          g++ --version | head -1
+          qmake -query QT_VERSION
+          ldd --version | head -1
+          ccache -z
+
+      # application.qrc needs the .qm files, but the Makefile creates them in a
+      # target that is not ordered before rcc
+      - name: Compile translations
+        run: |
+          for ts in resources/translations/*.ts resources/translations/qt/*.ts; do
+            lrelease -silent "$ts" -qm "resources/qm/$(basename "$ts" .ts).qm"
+          done
+
+      - name: Build SimulIDE
+        run: scripts/deploy/build_app.sh linux
+
+      - name: Build PIC plugin
+        run: plugins/build_plugin.sh pic linux
+
+      - name: ccache statistics
+        run: ccache -s
+
+      # Saved here so that a later failure does not lose the compiled objects
+      - name: Save ccache
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Package AppImage
+        run: |
+          scripts/deploy/fetch_tools.sh
+          scripts/deploy/package_linux.sh
+
+      - name: Smoke test
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          xvfb-run -a python3 tests/ci/smoke.py \
+            --exe "$(ls "$DIST_DIR"/*.AppImage)" \
+            --plugin plugins/pic/build/bin/libpic.so \
+            --circuit tests/ci/pic16f877_blink.sim2
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p out/plugins
+          cp "$DIST_DIR"/*.AppImage out/
+          cp plugins/pic/build/bin/libpic.so out/plugins/
+          strip --strip-unneeded out/plugins/*.so
+          ls -lR out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: simulide-linux-x86_64
+          path: out/
+          if-no-files-found: error
+          retention-days: 14

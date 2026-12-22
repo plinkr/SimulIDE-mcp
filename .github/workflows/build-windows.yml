@@ -1,0 +1,114 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mcp]
+    paths-ignore: ['**.md', 'LICENSES/**', '.github/workflows/build-linux.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CCACHE_MAXSIZE: 500M
+    steps:
+      - name: Keep LF line endings
+        shell: pwsh
+        run: git config --global core.autocrlf input
+
+      - uses: actions/checkout@v7
+
+      # MSYS2 only ships Qt5 for UCRT64
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-ccache
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-qt5-svg
+            mingw-w64-ucrt-x86_64-qt5-multimedia
+            mingw-w64-ucrt-x86_64-qt5-serialport
+            mingw-w64-ucrt-x86_64-qt5-tools
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-windows-
+
+      # SimulIDE's Makefile calls "lrelease", and build_plugin.sh calls qmake by
+      # its MXE name. Provide both instead of changing the upstream files.
+      - name: Prepare tools
+        run: |
+          cp /ucrt64/bin/lrelease-qt5.exe /ucrt64/bin/lrelease.exe
+          mkdir -p "$HOME/mxe-shared/usr/bin"
+          shim="$HOME/mxe-shared/usr/bin/x86_64-w64-mingw32.shared-qmake-qt5"
+          printf '#!/bin/bash\nexec qmake-qt5.exe "$@" "QMAKE_CXX=ccache g++"\n' > "$shim"
+          chmod +x "$shim"
+          echo "CCACHE_DIR=$(cygpath -m "$PWD/.ccache")" >> "$GITHUB_ENV"
+          g++ --version | head -1
+          qmake-qt5.exe -query QT_VERSION
+
+      - name: Compile translations
+        run: |
+          for ts in resources/translations/*.ts resources/translations/qt/*.ts; do
+            lrelease.exe -silent "$ts" -qm "resources/qm/$(basename "$ts" .ts).qm"
+          done
+
+      # Not build_app.sh: it writes an MSYS path (/d/a/...) into a .pro file,
+      # which the native qmake cannot open
+      - name: Build SimulIDE
+        run: |
+          ccache -z
+          cd build_XX
+          "$HOME/mxe-shared/usr/bin/x86_64-w64-mingw32.shared-qmake-qt5" SimulIDE_Build.pro
+          make -j"$(nproc)"
+          ls -l executables/*/simulide.exe ../lib/libsimulide.a
+
+      - name: Build PIC plugin
+        run: plugins/build_plugin.sh pic win
+
+      - name: ccache statistics
+        run: ccache -s
+
+      # Saved here so that a later failure does not lose the compiled objects
+      - name: Save ccache
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-windows-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Package
+        run: scripts/ci/package_win_msys2.sh
+
+      - name: Smoke test
+        shell: pwsh
+        run: >-
+          python tests/ci/smoke.py
+          --exe out/SimulIDE/simulide.exe
+          --plugin out/plugins/pic.dll
+          --circuit tests/ci/pic16f877_blink.sim2
+
+      # upload-artifact zips the folder
+      - uses: actions/upload-artifact@v7
+        with:
+          name: simulide-windows-x86_64
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
