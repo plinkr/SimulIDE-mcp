@@ -12,9 +12,9 @@
 
 <item itemtype="Tunnel" CircId="Tunnel-11" mainComp="false" Show_id="false" Show_Val="false" Pos="284,-60" rotation="0" hflip="-1" vflip="1" label="Tunnel-11" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="324,16" circPos="284,-60" boardRot="0" circRot="0" boardHflip="-1" boardVflip="1" Name="G47" IsBus="false" />
 
-<item itemtype="Tunnel" CircId="Tunnel-12" mainComp="false" Show_id="false" Show_Val="false" Pos="204,-132" rotation="90" hflip="-1" vflip="1" label="Tunnel-12" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="276,-16" circPos="204,-132" boardRot="90" circRot="90" boardHflip="-1" boardVflip="1" Name="G43" IsBus="false" />
+<item itemtype="Tunnel" CircId="Tunnel-12" mainComp="false" Show_id="false" Show_Val="false" Pos="204,-132" rotation="90" hflip="-1" vflip="1" label="Tunnel-12" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="276,-16" circPos="204,-132" boardRot="90" circRot="90" boardHflip="-1" boardVflip="1" Name="TX" IsBus="false" />
 
-<item itemtype="Tunnel" CircId="Tunnel-13" mainComp="false" Show_id="false" Show_Val="false" Pos="196,-132" rotation="90" hflip="-1" vflip="1" label="Tunnel-13" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="260,-16" circPos="196,-132" boardRot="90" circRot="90" boardHflip="-1" boardVflip="1" Name="G44" IsBus="false" />
+<item itemtype="Tunnel" CircId="Tunnel-13" mainComp="false" Show_id="false" Show_Val="false" Pos="196,-132" rotation="90" hflip="-1" vflip="1" label="Tunnel-13" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="260,-16" circPos="196,-132" boardRot="90" circRot="90" boardHflip="-1" boardVflip="1" Name="RX" IsBus="false" />
 
 <item itemtype="Tunnel" CircId="Tunnel-14" mainComp="false" Show_id="false" Show_Val="false" Pos="188,-132" rotation="90" hflip="-1" vflip="1" label="Tunnel-14" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="268,-16" circPos="188,-132" boardRot="90" circRot="90" boardHflip="-1" boardVflip="1" Name="G45" IsBus="false" />
 

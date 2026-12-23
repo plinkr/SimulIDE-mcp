@@ -472,6 +472,49 @@ def test_esp32_board(mcp, tmp):
     check_micropython(mcp, terminal)
 
 
+def test_board_pins_are_connected(mcp):
+    """Each pin of a board is a tunnel with the same name inside. Without it, the pin does nothing."""
+    not_used = {   # In the original: modules without supply, or pins that the chip does not have
+        "Wroom32": {"3v3", "GND1", "GND2", "GND3", "NC"}, "D1_mini": {"A0"},
+        "NodeMCU": {"DSV0", "DSV1", "En", "Vin"}, "Nucleo_F103RB": {"AREF", "NC"},
+    }
+    files = [f for folder in ("stm32/resources/STM32", "espressif/resources/ESP")
+             for f in (ROOT / "plugins" / folder).rglob("*.sim2") if "examples" not in f.parts]
+    assert len(files) == 11, files
+    for file in files:
+        text = file.read_text(encoding="utf-8", errors="replace")
+        tunnels = dict(re.findall(r'<item itemtype="Tunnel" CircId="([^"]+)"[^>]*? Name="([^"]*)"', text))
+        pins = set(re.findall(r"Pin; [^\n]*?id=([^;]+);", text)) or set(re.findall(r'<pin [^>]*id="([^"]*)"', text))
+        assert pins, file
+        equal((file.stem, pins - set(tunnels.values())), (file.stem, not_used.get(file.stem, set())))
+        # Tunnels directly on a port of an STM32 must have its name
+        for tunnel, port in re.findall(r'startpinid="(Tunnel-\d+)-pin" endpinid="STM32\w+-\d+-(P[A-D]\d+)"', text):
+            name = tunnels[tunnel]
+            if re.fullmatch(r"P[A-D]\d+", name):
+                equal((file.stem, name[:2] + str(int(name[2:]))), (file.stem, port))
+
+
+def test_stm32_board_supply_and_reset(mcp):
+    board, terminal = build_board(mcp, "bluepill", "PA09", "PA10", "9600")
+    mcp("load_firmware", id=board, path=str(STM32_BIN))
+    load = mcp("add_component", type="Resistor", x=300, y=0, props={"Resistance": "1 kΩ"})["id"]
+    push = mcp("add_component", type="Push", x=300, y=200)["id"]
+    for start, end in ((f"{board}-3V31", f"{load}-lPin"), (f"{load}-rPin", f"{board}-GND2"),
+                       (f"{board}-RST", f"{push}-pinP0"), (f"{push}-switch0pinN", f"{board}-GND0")):
+        mcp("connect_pins", start=start, end=end)
+    mcp("sim_run_for", ps=0)
+    mcp("press_button", id=push)
+    mcp("sim_run_for", ps=500 * MS, timeout_ms=60000)
+    for pin, volts in (("3V30", 3.3), ("3V31", 3.3), ("3V32", 3.3), ("5V0", 5), ("GND0", 0), ("RST", 0)):
+        near(mcp("read_voltage", pin=f"{board}-{pin}")["voltage"], volts, 0.05)
+    near(mcp("read_voltage", pin=f"{load}-rPin")["voltage"], 0, 0.01)
+    equal(mcp("serial_read", id=terminal)["text"].strip("\0"), "")   # In reset
+    # The emulators do not start again when the reset is released, only with the simulation
+    mcp("set_power", on=False)
+    wait_for_text(mcp, terminal, "Serial echo Test")
+    mcp("set_power", on=False)
+
+
 def test_stm32_board(mcp, tmp):
     board, terminal = build_board(mcp, "bluepill", "PA09", "PA10", "9600")
     assert "Program" in mcp("get_properties", id=board)["props"]

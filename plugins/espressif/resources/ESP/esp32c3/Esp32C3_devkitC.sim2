@@ -24,7 +24,7 @@
 
 <item itemtype="Tunnel" CircId="Tunnel-20" mainComp="false" Show_id="false" Show_Val="false" Pos="260,-4" rotation="0" hflip="-1" vflip="1" label="Tunnel-20" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="324,104" circPos="260,-4" boardRot="0" circRot="0" boardHflip="-1" boardVflip="1" Name="G11" IsBus="false" />
 
-<item itemtype="Tunnel" CircId="Tunnel-22" mainComp="false" Show_id="false" Show_Val="false" Pos="220,36" rotation="-90" hflip="1" vflip="1" label="Tunnel-22" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="268,136" circPos="220,36" boardRot="-90" circRot="-90" boardHflip="1" boardVflip="1" Name="G09" IsBus="false" />
+<item itemtype="Tunnel" CircId="Tunnel-22" mainComp="false" Show_id="false" Show_Val="false" Pos="220,36" rotation="-90" hflip="1" vflip="1" label="Tunnel-22" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="268,136" circPos="220,36" boardRot="-90" circRot="-90" boardHflip="1" boardVflip="1" Name="G0" IsBus="false" />
 
 <item itemtype="Tunnel" CircId="Tunnel-29" mainComp="false" Show_id="false" Show_Val="false" Pos="212,36" rotation="-90" hflip="1" vflip="1" label="Tunnel-29" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="260,136" circPos="212,36" boardRot="-90" circRot="-90" boardHflip="1" boardVflip="1" Name="G08" IsBus="false" />
 
@@ -74,7 +74,7 @@
 
 <item itemtype="Tunnel" CircId="Tunnel-64" mainComp="false" Show_id="false" Show_Val="false" Pos="124,68" rotation="0" hflip="1" vflip="1" label="Tunnel-64" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="172,104" circPos="124,68" boardRot="0" circRot="0" boardHflip="1" boardVflip="1" Name="GND5" IsBus="false" />
 
-<item itemtype="Tunnel" CircId="Tunnel-65" mainComp="false" Show_id="false" Show_Val="false" Pos="124,76" rotation="0" hflip="1" vflip="1" label="Tunnel-65" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="172,104" circPos="124,76" boardRot="0" circRot="0" boardHflip="1" boardVflip="1" Name="GND4" IsBus="false" />
+<item itemtype="Tunnel" CircId="Tunnel-65" mainComp="false" Show_id="false" Show_Val="false" Pos="124,76" rotation="0" hflip="1" vflip="1" label="Tunnel-65" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="172,104" circPos="124,76" boardRot="0" circRot="0" boardHflip="1" boardVflip="1" Name="Gnd4" IsBus="false" />
 
 <item itemtype="Tunnel" CircId="Tunnel-66" mainComp="false" Show_id="false" Show_Val="false" Pos="124,60" rotation="0" hflip="1" vflip="1" label="Tunnel-66" idLabPos="-16,-24" labelrot="0" valLabPos="-16,20" valLabRot="0" boardPos="172,104" circPos="124,60" boardRot="0" circRot="0" boardHflip="1" boardVflip="1" Name="GND6" IsBus="false" />
 
