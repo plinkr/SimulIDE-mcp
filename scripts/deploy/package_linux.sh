@@ -38,6 +38,13 @@ if [ -n "$EXAMPLES_DIR" ]; then
     cp -r "$EXAMPLES_DIR" "$APPDIR/usr/share/simulide/examples"
 fi
 
+# Plugins loaded at startup without installing them (see ComponentList::createList)
+if [ -n "${PLUGINS_DIR:-}" ]; then
+    [ -d "$PLUGINS_DIR" ] || die "PLUGINS_DIR=$PLUGINS_DIR not found"
+    mkdir -p "$APPDIR/usr/bin/data"
+    cp -r "$PLUGINS_DIR" "$APPDIR/usr/bin/data/plugins"
+fi
+
 # The repo .desktop uses Icon=simulide.png; desktop files want the bare name.
 sed 's/^Icon=.*/Icon=simulide/' "$REPO_ROOT/resources/simulide.desktop" > "$WORK/simulide.desktop"
 

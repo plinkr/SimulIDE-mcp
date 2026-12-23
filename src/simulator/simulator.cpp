@@ -41,6 +41,7 @@ Simulator::Simulator( QObject* parent )
     m_stepsPS   = 1e6;
     m_maxNlstp  = 100000;
     m_slopeSteps = 0;
+    m_pauseAt   = 0;
 
     m_errors[0] = "";
     //m_errors[1] = "Could not solve Matrix";
@@ -130,6 +131,12 @@ void Simulator::timerEvent( QTimerEvent* e )  //update at m_timerTick_ms rate (5
         m_CircuitFuture.waitForFinished();
         //while( m_state == SIM_WAITING ){;}
         m_state = state;
+    }
+    if( m_pauseReached ) // Pause here and not in the solver thread, which would race with m_state changes above
+    {
+        m_pauseReached = false;
+        m_pauseAt = 0;
+        pauseSim();
     }
     if( m_debug && m_state == SIM_PAUSED ) CircuitWidget::self()->debugPaused();
 
@@ -263,6 +270,7 @@ void Simulator::runCircuit()
 
     eElement* event;
     uint64_t endRun = m_circTime + m_psPF; // Run upto next Timer event
+    if( m_pauseAt && m_pauseAt < endRun ) endRun = m_pauseAt;
     uint64_t nextTime;
 
     while( true )          // Simulator event loop
@@ -301,7 +309,11 @@ void Simulator::runCircuit()
     }
     m_loopTime = m_RefTimer.nsecsElapsed();
 
-    if     ( m_state >  SIM_WAITING ) m_circTime = endRun;
+    if     ( m_state >  SIM_WAITING )
+    {
+        m_circTime = endRun;
+        m_pauseReached = ( endRun == m_pauseAt );
+    }
     //else if( m_state == SIM_WAITING ) m_state = SIM_PAUSED;
     //qDebug() << "\n---------------------------------------------\n";
 }
@@ -350,6 +362,7 @@ void Simulator::resetSim()
     m_lastRefT = 0;
     m_circTime = 1;
     m_updtTime = 0;
+    m_pauseReached = false;
     m_NLstep   = 0;
     ///m_pauseCirc = false;
     m_simPsPF = 1;
@@ -438,6 +451,13 @@ void Simulator::startSim( bool paused )
         enode->initialize();
         //qDebug() << "initializing  "<< enode->itemId();
     }
+    // Forget changes made by initialize() above. eNodes and eElements don't know that they are still in
+    // these lists, so they would be added again, closing a loop that never ends when solving the Circuit
+    m_changedNode = nullptr;
+    m_voltChanged = nullptr;
+    m_nonLinear   = nullptr;
+    for( eElement* el : m_elementList ) el->added = false;
+
     for( eElement* el : m_elementList ) el->stamp();
 
     m_matrix->createMatrix( m_eNodeList );
@@ -480,6 +500,7 @@ void Simulator::stopSim()
     }
     m_state = SIM_STOPPED;
     if( !m_CircuitFuture.isFinished() ) m_CircuitFuture.waitForFinished();
+    m_pauseAt = 0;
 
     qDebug() << "\n    Simulation Stopped ";
     qDebug() << "\n-------------------------------------------------\n ";
@@ -503,6 +524,23 @@ void Simulator::resumeSim()
 {
     if( m_state != SIM_PAUSED ) return;
     m_state = m_oldState;
+}
+
+uint64_t Simulator::runFor( uint64_t ps )
+{
+    if( m_state < SIM_STARTING ) return m_pauseAt = 1+ps; // Circuit time starts at 1
+
+    if( !m_CircuitFuture.isFinished() ) // Stop solver thread, so circuit time doesn't change below
+    {
+        simState_t state = m_state;
+        m_state = SIM_WAITING;
+        m_CircuitFuture.waitForFinished();
+        m_state = state;
+    }
+    m_pauseReached = false;
+    m_pauseAt = m_circTime+ps;
+    resumeSim();
+    return m_pauseAt;
 }
 
 void Simulator::setFps( uint64_t fps )

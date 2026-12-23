@@ -80,6 +80,9 @@ void ComponentList::createList()
 
     LoadLibraryItems();
 
+    QDir bundledPlugins( QCoreApplication::applicationDirPath()+"/data/plugins" );
+    if( bundledPlugins.exists() ) LoadCompSetAt( bundledPlugins ); // First: they always match this executable
+
     QString userDir = MainWindow::self()->userPath();
     if( !userDir.isEmpty() && QDir( userDir ).exists() )
     {

@@ -19,14 +19,14 @@ This repository is a fork of SimulIDE that adds an MCP (Model Context Protocol) 
 - License text: `LICENSES/Apache-2.0.txt`
 - Upstream has no `NOTICE` file at this commit.
 
-Planned use: the code under `plugins/mcp/` will be derived from its
-`addon/src/remote/` folder, some changes under `src/` from its `addon/patches/` folder, and the
-MCP tests from its `tests/` folder. Modified files will say that they were changed.
+The files `mcpserver.*`, `mcptools.cpp` and `remoteserver.*` in `plugins/mcp/src/` come from its
+`addon/src/remote/` folder and were changed for this fork, as each file states. Some accessors
+under `src/` follow the ideas of its `addon/patches/` folder.
 
 ## QEMU fork (stm32 and espressif plugins)
 
 - Source: https://github.com/Arcachofo/qemu_qt, a trimmed fork of QEMU 9.2.2
-- Commit: `2565115b71a3cab29bac80dd8fc3c51506dca149`, plus `scripts/ci/qemu_esp32c3_gpio.patch`
+- Commit: `2565115b71a3cab29bac80dd8fc3c51506dca149`, plus the `scripts/ci/qemu_*.patch` files
 - License: GNU General Public License v2 or later
 - Build recipe: `scripts/ci/build_qemu.sh`
 

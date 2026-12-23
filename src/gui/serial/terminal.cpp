@@ -33,7 +33,7 @@ void Terminal::updateStep()
 {
     if( m_textBuffer.isEmpty() ) return;
 
-    dataTextEdit->insertHtml( m_textBuffer.replace("\n", "<br>") );
+    dataTextEdit->insertHtml( "<span style='white-space:pre-wrap'>"+m_textBuffer.replace("\n", "<br>")+"</span>" );
     dataTextEdit->ensureCursorVisible();
     m_textBuffer.clear();
 
@@ -57,7 +57,7 @@ void Terminal::sendText()
 {
     QString data = inputTextEdit->toPlainText();
     emit sendBytes( data.toUtf8() );
-    m_textBuffer.append("<br><font color='yellow'>"+ data +"</font><br>");
+    m_textBuffer.append("<br><font color='yellow'>"+ data.toHtmlEscaped() +"</font><br>");
 }
 
 void Terminal::sendValue( int base )
@@ -87,7 +87,7 @@ void Terminal::received(uint8_t byte  )
     if( mode == "ASCII") {
         QString text;
         text.append( QChar(byte) );
-        m_textBuffer.append( text );
+        m_textBuffer.append( text.toHtmlEscaped() ); // Without this, a "<" hides the text after it
     } else {
         int base = 16;
         int width = 2;

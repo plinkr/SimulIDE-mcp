@@ -18,7 +18,7 @@ rm -rf qemu_qt
 git init -q qemu_qt
 git -C qemu_qt fetch -q --depth 1 https://github.com/Arcachofo/qemu_qt "$QEMU_COMMIT"
 git -C qemu_qt checkout -q FETCH_HEAD
-git -C qemu_qt apply "$PWD/scripts/ci/qemu_esp32c3_gpio.patch"
+for patch in "$PWD"/scripts/ci/qemu_*.patch; do git -C qemu_qt apply "$patch"; done
 
 arena() { sed -n '/^typedef struct qemuArena/,/^} *qemuArena_t/p' "$1" | sed 's://.*::' | tr -s ' \n\r' ' '; }
 if [ "$(arena qemu_qt/src/system/simuliface.h)" != "$(arena src/microsim/cores/qemu/qemudevice.h)" ]; then

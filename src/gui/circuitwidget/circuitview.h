@@ -14,7 +14,7 @@ class Circuit;
 class SimuProp;
 class QPlainTextEdit;
 
-class CircuitView : public QGraphicsView
+class MAINMODULE_EXPORT CircuitView : public QGraphicsView
 {
     public:
         CircuitView( QWidget *parent );

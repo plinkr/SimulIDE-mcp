@@ -23,7 +23,7 @@ class FindReplace;
 class QToolButton;
 class QFileSystemWatcher;
 
-class EditorWidget : public QWidget, public CompBase
+class MAINMODULE_EXPORT EditorWidget : public QWidget, public CompBase
 {
     Q_OBJECT
 

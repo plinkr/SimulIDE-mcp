@@ -42,7 +42,7 @@ enum Langs {
     Turkish
 };
 
-class MainWindow : public QMainWindow
+class MAINMODULE_EXPORT MainWindow : public QMainWindow
 {
     Q_OBJECT
 

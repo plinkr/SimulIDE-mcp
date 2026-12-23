@@ -54,6 +54,10 @@ class MAINMODULE_EXPORT Simulator : public QObject
         void resumeSim();
         void stopSim();
 
+        // Advance exactly ps picoseconds and pause. Returns the circuit time at which it will pause.
+        // If the simulation is stopped, it takes effect in the next startSim().
+        uint64_t runFor( uint64_t ps );
+
         void setWarning( int warning ) { m_warning = warning; }
         
         uint64_t fps() { return m_fps; }
@@ -176,6 +180,8 @@ class MAINMODULE_EXPORT Simulator : public QObject
 
         uint64_t m_timerTime;
         uint64_t m_circTime;
+        uint64_t m_pauseAt;    // Pause when circuit time gets here, 0 = disabled
+        bool m_pauseReached;   // Solver thread got to m_pauseAt with everything solved
         uint64_t m_tStep;
         uint64_t m_lastStep;
         uint64_t m_refTime;

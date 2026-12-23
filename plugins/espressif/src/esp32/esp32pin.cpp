@@ -25,6 +25,8 @@ Esp32Pin::Esp32Pin( int i, QString id, QemuDevice* mcu, IoPin* dummyPin )
 
     m_pullUp = 0;
     m_pullDown = 0;
+    m_inputEn = 0;
+    m_iomuxIndex = 0;
 
     m_pinMask = 1<<i;
 

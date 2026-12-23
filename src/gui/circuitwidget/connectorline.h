@@ -11,7 +11,7 @@
 
 class Connector;
  
-class ConnectorLine : public QGraphicsItem
+class MAINMODULE_EXPORT ConnectorLine : public QGraphicsItem
 {
     Q_INTERFACES(QGraphicsItem)
 

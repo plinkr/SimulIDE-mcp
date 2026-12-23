@@ -16,7 +16,7 @@
 class ConnectorLine;
 class Pin;
 
-class Connector : public CompBase, public Updatable
+class MAINMODULE_EXPORT Connector : public CompBase, public Updatable
 {
     friend class Node;
     friend class ConnectorLine;

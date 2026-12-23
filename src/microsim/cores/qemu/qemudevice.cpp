@@ -92,15 +92,16 @@ QemuDevice::QemuDevice( QString type, QString id )
 
     // create the shared memory object
 #ifdef __linux__
-    const char* charMemKey = m_shMemKey.toLocal8Bit().data();
-    m_shMemId = shm_open( charMemKey, O_CREAT | O_RDWR, 0666);
+    const QByteArray memKey = m_shMemKey.toLocal8Bit();
+    m_shMemId = shm_open( memKey.constData(), O_CREAT | O_RDWR, 0666);
     if( m_shMemId != -1 )
     {
         ftruncate( m_shMemId, shMemSize );
         arena = mmap( 0, shMemSize, PROT_WRITE, MAP_SHARED, m_shMemId, 0 );
     }
 #elif defined(_WIN32)
-    const wchar_t* charMemKey = m_shMemKey.toStdWString().c_str();
+    m_shMemId = 0;   // Not used in Windows, but -1 means error
+    const std::wstring memKey = m_shMemKey.toStdWString();
     // Create a file mapping object
     HANDLE hMapFile = CreateFileMapping(
         INVALID_HANDLE_VALUE, // Use paging file
@@ -108,7 +109,7 @@ QemuDevice::QemuDevice( QString type, QString id )
         PAGE_READWRITE,       // Read/write access
         0,                    // Maximum object size (high-order DWORD)
         shMemSize,            // Maximum object size (low-order DWORD)
-        charMemKey );         // Name of the mapping object
+        memKey.c_str() );     // Name of the mapping object
 
     if( hMapFile != NULL )
         arena = MapViewOfFile( hMapFile, FILE_MAP_ALL_ACCESS, 0, 0, shMemSize );

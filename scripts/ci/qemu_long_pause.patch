@@ -1,0 +1,99 @@
+Keep running while the simulation is paused.
+
+QEMU exited after waiting 10 seconds for SimulIDE, so an STM32 or ESP32 died in
+any longer pause. Now it exits only if SimulIDE is gone, and it does not keep a
+CPU core busy meanwhile.
+
+diff --git a/src/system/simuliface.c b/src/system/simuliface.c
+index b54bb98..5fe5374 100644
+--- a/src/system/simuliface.c
++++ b/src/system/simuliface.c
+@@ -33,6 +33,9 @@
+ #include "sysemu/sysemu.h"
+ #include "sysemu/cpu-timers.h"
+ #include "hw/irq.h"
++#ifdef _WIN32
++#include <tlhelp32.h>
++#endif
+ //#include "hw/arm/stm32f10xx/stm32f10xx.h"
+ 
+ 
+@@ -92,6 +95,7 @@ void dispatchSimulideGpio( void )
+ 
+ static bool     m_debugMode = false;
+ static uint64_t m_spinDeadline_ms = 0;
++static bool     m_spinIdle = false;
+ 
+ static uint64_t wallclock_ms( void )
+ {
+@@ -102,10 +106,41 @@ static uint64_t wallclock_ms( void )
+ 
+ static volatile int m_spinActive;
+ 
++/* Waiting for long is normal while the simulation is paused, so give up only
++ * if SimulIDE is gone. */
++#ifdef _WIN32
++static HANDLE m_parent;
++
++static void findParent( void )
++{
++    PROCESSENTRY32 entry = { .dwSize = sizeof( entry ) };
++    HANDLE list = CreateToolhelp32Snapshot( TH32CS_SNAPPROCESS, 0 );
++    if( list == INVALID_HANDLE_VALUE ) return;
++
++    for( BOOL ok = Process32First( list, &entry ); ok; ok = Process32Next( list, &entry ) )
++    {
++        if( entry.th32ProcessID != GetCurrentProcessId() ) continue;
++        m_parent = OpenProcess( SYNCHRONIZE, FALSE, entry.th32ParentProcessID );
++        break;
++    }
++    CloseHandle( list );
++}
++static bool parentAlive( void )
++{
++    return m_parent && WaitForSingleObject( m_parent, 0 ) == WAIT_TIMEOUT;
++}
++#else
++static pid_t m_parent;
++
++static void findParent( void )  { m_parent = getppid(); }
++static bool parentAlive( void ) { return getppid() == m_parent; }
++#endif
++
+ void simuSpinBegin( void ) // Arm a new spin deadline (call before entering a wait loop).
+ {
+     m_spinDeadline_ms = wallclock_ms() + (uint64_t)SIMU_SPIN_TIMEOUT_SEC*1000;
+     m_spinActive = 1;
++    m_spinIdle = false;
+ }
+ 
+ void simuSpinEnd( void ) // Leave a wait loop started with simuSpinBegin(). Must be called on every exit.
+@@ -128,12 +163,19 @@ void simuSpinWait( const char* where )
+ {
+     if( m_debugMode ) return; // spin forever, kill manually if wedged
+ 
+-    if( wallclock_ms() >= m_spinDeadline_ms )
++    uint64_t now = wallclock_ms();
++    if( now >= m_spinDeadline_ms && parentAlive() )
++    {
++        m_spinDeadline_ms = now + 1000; // Look again in a while
++        m_spinIdle = true;
++    }
++    else if( now >= m_spinDeadline_ms )
+     {
+         printf("Qemu: %s TIMEOUT after %i s without SimulIDE, exiting\n", where, SIMU_SPIN_TIMEOUT_SEC );
+         fflush( stdout );
+         exit( 1 );
+     }
++    if( m_spinIdle ) g_usleep( 1000 );  // Paused: don't keep a CPU core busy
+     updtInterrupts();
+ }
+ 
+@@ -434,6 +476,7 @@ int simuMain( int argc, char** argv )
+     //------------------------------------------------------------------
+ 
+     m_arena = (qemuArena_t*)arena;
++    findParent();
+ 
+     const char* debugEnv = getenv( "SIMULIDE_DEBUG" );
+     m_debugMode = debugEnv && strcmp( debugEnv, "1" ) == 0;

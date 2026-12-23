@@ -9,7 +9,7 @@
 
 #include "switch_base.h"
 
-class PushBase : public SwitchBase
+class MAINMODULE_EXPORT PushBase : public SwitchBase
 {
     public:
         PushBase( QString type, QString id );

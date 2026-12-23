@@ -2,7 +2,7 @@
 # Collects the MSYS2 (UCRT64) Windows build into a portable folder.
 #
 # Input:  build_XX/executables/*/simulide.exe, plugins/*/build_w/bin/*.dll
-# Output: out/SimulIDE/ (exe, Qt plugins and every DLL they need), out/plugins/
+# Output: out/SimulIDE/ (exe, SimulIDE and Qt plugins, and every DLL they need)
 #
 # scripts/deploy/package_win.sh does the same for MXE builds.
 
@@ -11,12 +11,13 @@ cd "$(dirname "$0")/../.."
 
 PKG=out/SimulIDE
 rm -rf out
-mkdir -p "$PKG" out/plugins
+PLUGINS="$PKG/data/plugins"   # Loaded at startup, see ComponentList::createList
+mkdir -p "$PLUGINS"
 
 cp build_XX/executables/*/simulide.exe "$PKG/"
 strip "$PKG/simulide.exe"
-cp plugins/*/build_w/bin/*.dll out/plugins/
-strip --strip-unneeded out/plugins/*.dll
+cp plugins/*/build_w/bin/*.dll "$PLUGINS/"
+strip --strip-unneeded "$PLUGINS"/*.dll
 
 # ANGLE is a separate MSYS2 package and only matters for OpenGL widgets
 windeployqt-qt5.exe --release --no-translations --no-angle --no-opengl-sw "$PKG/simulide.exe"
@@ -41,4 +42,4 @@ done < <(find "$PKG" -iname '*.exe' -o -iname '*.dll')
 [ "$bad" = 0 ]
 
 echo "Packaged $(find "$PKG" -iname '*.dll' | wc -l) DLLs, $(du -sh "$PKG" | cut -f1)"
-ls -l out/plugins
+ls -l "$PLUGINS"

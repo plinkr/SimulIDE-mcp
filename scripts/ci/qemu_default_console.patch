@@ -1,0 +1,23 @@
+Do not use the "vc" character device by default.
+
+The Windows configuration defines CONFIG_PIXMAN, but the project never builds
+ui/console-vc.c, so every machine stopped at startup with:
+  'vc' is not a valid char driver name
+
+diff --git a/src/ui/console.c b/src/ui/console.c
+index 5165f17..007e56c 100644
+--- a/src/ui/console.c
++++ b/src/ui/console.c
+@@ -1579,11 +1579,7 @@ void qemu_display_init(DisplayState *ds, DisplayOptions *opts)
+ 
+ const char *qemu_display_get_vc(DisplayOptions *opts)
+ {
+-#ifdef CONFIG_PIXMAN
+-    const char *vc = "vc:80Cx24C";
+-#else
+-    const char *vc = NULL;
+-#endif
++    const char *vc = NULL; /* This build has no "vc" chardev (console-vc.c) */
+ 
+     assert(opts->type < DISPLAY_TYPE__MAX);
+     if (dpys[opts->type] && dpys[opts->type]->vc) {
