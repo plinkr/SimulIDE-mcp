@@ -10,9 +10,19 @@ permissions:
   actions: read   # Needed by the called workflows
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The version in the plugin is the one of the tag
+        run: grep -w "MCP_VERSION=.*${GITHUB_REF_NAME##*-}" plugins/mcp/mcp.pro
+
   linux:
+    needs: check
     uses: ./.github/workflows/build-linux.yml
   windows:
+    needs: check
     uses: ./.github/workflows/build-windows.yml
 
   publish:

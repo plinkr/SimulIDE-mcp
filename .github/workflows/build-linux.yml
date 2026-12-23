@@ -2,6 +2,10 @@ name: Build Linux
 
 on:
   workflow_dispatch:
+    inputs:
+      original:
+        description: Build the MCP plugin for the original SimulIDE, to see what depends on our changes
+        type: boolean
   workflow_call:   # Used by release.yml
   push:
     branches: [mcp]
@@ -30,6 +34,16 @@ jobs:
       DIST_DIR: ${{ github.workspace }}/dist/ci
     steps:
       - uses: actions/checkout@v7
+
+      # Only the MCP plugin and the QEMU patches are ours in this build
+      - name: Use the original SimulIDE
+        if: inputs.original
+        env:
+          UPSTREAM_COMMIT: 1959bea
+        run: |
+          git fetch -q --unshallow
+          git checkout "$UPSTREAM_COMMIT" -- src plugins/stm32 plugins/espressif
+          echo "SIMULIDE_TEST_PLUGINS=$PWD/dist/plugins" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: |

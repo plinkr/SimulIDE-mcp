@@ -42,6 +42,8 @@ class App:
             config = self.tmp / "share" / "simulide"
         config.mkdir(parents=True, exist_ok=True)
         (config / "simulide.ini").write_text("[General]\nautoUpdt=0\n")
+        if plugins := os.environ.get("SIMULIDE_TEST_PLUGINS"):   # For a SimulIDE without bundled plugins
+            shutil.copytree(plugins, config / "data", dirs_exist_ok=True)
         return config
 
     def __enter__(self):

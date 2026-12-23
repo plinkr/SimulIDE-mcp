@@ -15,8 +15,9 @@ COMMAND="${1:?usage: $0 <restore|pack> <name> [path...]}"
 NAME="${2:?missing name}"
 
 download() {
-    for _ in 1 2 3; do
-        gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" > "$NAME.zip" && return
+    local try
+    for try in 1 2 3; do   # It takes a few seconds, but some connections are extremely slow
+        timeout $((60*try)) gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" > "$NAME.zip" && return
         sleep 5
     done
     return 1
