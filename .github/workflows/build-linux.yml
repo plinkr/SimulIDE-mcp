@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # To download the caches of other runs
 
 concurrency:
   group: build-linux-${{ github.ref }}
@@ -22,6 +23,9 @@ jobs:
       QT_SELECT: qt5
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 500M
+      # By default a compiler is its file date, and every package update of the same
+      # version discards the whole cache
+      CCACHE_COMPILERCHECK: '%compiler% -dumpfullversion'
       TOOLS_DIR: ${{ github.workspace }}/.tools
       DIST_DIR: ${{ github.workspace }}/dist/ci
     steps:
@@ -41,11 +45,9 @@ jobs:
           echo /usr/lib/ccache  >> "$GITHUB_PATH"
 
       - name: Restore ccache
-        uses: actions/cache/restore@v6
-        with:
-          path: .ccache
-          key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-linux-
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/cache.sh restore ccache-linux
 
       - name: Toolchain versions
         run: |
@@ -64,43 +66,79 @@ jobs:
           done
 
       - name: Build SimulIDE
+        id: app
         run: scripts/deploy/build_app.sh linux
 
       - name: Restore QEMU
         id: qemu
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            plugins/stm32/resources/bin/linux
-            plugins/espressif/resources/bin/linux
-          key: qemu-linux-${{ hashFiles('scripts/ci/build_qemu.sh', 'scripts/ci/qemu_*.patch') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QEMU_CACHE: qemu-linux-${{ hashFiles('scripts/ci/build_qemu.sh', 'scripts/ci/qemu_*.patch', 'scripts/stage-qemu.sh', 'src/microsim/cores/qemu/qemudevice.h') }}
+        run: |
+          echo "QEMU_CACHE=$QEMU_CACHE" >> "$GITHUB_ENV"
+          scripts/ci/cache.sh restore "$QEMU_CACHE"
 
+      - name: Restore ccache of QEMU
+        if: steps.qemu.outputs.found != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/cache.sh restore ccache-qemu-linux
+
+      # With its own ccache: it is rarely built, and its objects would be
+      # discarded from the other one as unused
       - name: Build QEMU
-        if: steps.qemu.outputs.cache-hit != 'true'
-        run: scripts/ci/build_qemu.sh linux
+        if: steps.qemu.outputs.found != 'true'
+        run: |
+          export CCACHE_DIR="$CCACHE_DIR-qemu"
+          scripts/ci/build_qemu.sh linux
+          ccache --evict-older-than 1d
+          scripts/ci/cache.sh pack "$QEMU_CACHE" plugins/{stm32,espressif}/resources/bin/linux
+          scripts/ci/cache.sh pack ccache-qemu-linux .ccache-qemu
 
       - name: Save QEMU
-        if: steps.qemu.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        if: steps.qemu.outputs.found != 'true'
+        uses: actions/upload-artifact@v7
         with:
-          path: |
-            plugins/stm32/resources/bin/linux
-            plugins/espressif/resources/bin/linux
-          key: qemu-linux-${{ hashFiles('scripts/ci/build_qemu.sh', 'scripts/ci/qemu_*.patch') }}
+          name: ${{ env.QEMU_CACHE }}
+          path: ${{ env.QEMU_CACHE }}.tar
+          compression-level: 0
+          retention-days: 90
+          overwrite: true
+
+      - name: Save ccache of QEMU
+        if: steps.qemu.outputs.found != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ccache-qemu-linux
+          path: ccache-qemu-linux.tar
+          compression-level: 0
+          retention-days: 90
+          overwrite: true
 
       - name: Build plugins
         run: plugins/build_plugins.sh --target linux --release
 
+      # Everything needed was just used, so the rest is from old versions
       - name: ccache statistics
-        run: ccache -s
+        run: |
+          ccache -s
+          ccache --evict-older-than 1d
 
       # Saved even after a failure, so the next run does not start from zero
+      - name: Pack ccache
+        if: always() && steps.app.outcome != 'skipped'
+        id: pack
+        run: scripts/ci/cache.sh pack ccache-linux .ccache
+
       - name: Save ccache
-        if: always()
-        uses: actions/cache/save@v6
+        if: always() && steps.pack.outcome == 'success'
+        uses: actions/upload-artifact@v7
         with:
-          path: .ccache
-          key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ccache-linux
+          path: ccache-linux.tar
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
 
       - name: Package AppImage
         env:

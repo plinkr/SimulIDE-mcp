@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # To download the caches of other runs
 
 concurrency:
   group: build-windows-${{ github.ref }}
@@ -23,6 +24,9 @@ jobs:
         shell: msys2 {0}
     env:
       CCACHE_MAXSIZE: 500M
+      # By default a compiler is its file date, and every package update of the same
+      # version discards the whole cache
+      CCACHE_COMPILERCHECK: '%compiler% -dumpfullversion'
     steps:
       - name: Keep LF line endings
         shell: pwsh
@@ -53,11 +57,10 @@ jobs:
             mingw-w64-ucrt-x86_64-pixman
 
       - name: Restore ccache
-        uses: actions/cache/restore@v6
-        with:
-          path: .ccache
-          key: ccache-windows-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-windows-
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/cache.sh restore ccache-windows
 
       # SimulIDE's Makefile calls "lrelease", and build_plugin.sh calls qmake by
       # its MXE name. Provide both instead of changing the upstream files.
@@ -82,6 +85,7 @@ jobs:
       # Not build_app.sh: it writes an MSYS path (/d/a/...) into a .pro file,
       # which the native qmake cannot open
       - name: Build SimulIDE
+        id: app
         run: |
           ccache -z
           cd build_XX
@@ -91,39 +95,77 @@ jobs:
 
       - name: Restore QEMU
         id: qemu
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            plugins/stm32/resources/bin/win
-            plugins/espressif/resources/bin/win
-          key: qemu-win-${{ hashFiles('scripts/ci/build_qemu.sh', 'scripts/ci/qemu_*.patch') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QEMU_CACHE: qemu-windows-${{ hashFiles('scripts/ci/build_qemu.sh', 'scripts/ci/qemu_*.patch', 'scripts/stage-qemu.sh', 'src/microsim/cores/qemu/qemudevice.h') }}
+        run: |
+          echo "QEMU_CACHE=$QEMU_CACHE" >> "$GITHUB_ENV"
+          scripts/ci/cache.sh restore "$QEMU_CACHE"
 
+      - name: Restore ccache of QEMU
+        if: steps.qemu.outputs.found != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/cache.sh restore ccache-qemu-windows
+
+      # With its own ccache: it is rarely built, and its objects would be
+      # discarded from the other one as unused
       - name: Build QEMU
-        if: steps.qemu.outputs.cache-hit != 'true'
-        run: scripts/ci/build_qemu.sh win
+        if: steps.qemu.outputs.found != 'true'
+        run: |
+          export CCACHE_DIR="$CCACHE_DIR-qemu"
+          scripts/ci/build_qemu.sh win
+          ccache --evict-older-than 1d
+          scripts/ci/cache.sh pack "$QEMU_CACHE" plugins/{stm32,espressif}/resources/bin/win
+          scripts/ci/cache.sh pack ccache-qemu-windows .ccache-qemu
 
       - name: Save QEMU
-        if: steps.qemu.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        if: steps.qemu.outputs.found != 'true'
+        uses: actions/upload-artifact@v7
         with:
-          path: |
-            plugins/stm32/resources/bin/win
-            plugins/espressif/resources/bin/win
-          key: qemu-win-${{ hashFiles('scripts/ci/build_qemu.sh', 'scripts/ci/qemu_*.patch') }}
+          name: ${{ env.QEMU_CACHE }}
+          path: ${{ env.QEMU_CACHE }}.tar
+          compression-level: 0
+          retention-days: 90
+          overwrite: true
+
+      - name: Save ccache of QEMU
+        if: steps.qemu.outputs.found != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ccache-qemu-windows
+          path: ccache-qemu-windows.tar
+          compression-level: 0
+          retention-days: 90
+          overwrite: true
 
       - name: Build plugins
         run: plugins/build_plugins.sh --target win --release
 
+      # Everything needed was just used, so the rest is from old versions
       - name: ccache statistics
-        run: ccache -s
+        run: |
+          ccache -s
+          ccache --evict-older-than 1d
 
       # Saved even after a failure, so the next run does not start from zero
+      - name: Pack ccache
+        if: always() && steps.app.outcome != 'skipped'
+        id: pack
+        shell: bash
+        run: scripts/ci/cache.sh pack ccache-windows .ccache
+
       - name: Save ccache
-        if: always()
-        uses: actions/cache/save@v6
+        if: always() && steps.pack.outcome == 'success'
+        uses: actions/upload-artifact@v7
         with:
-          path: .ccache
-          key: ccache-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ccache-windows
+          path: ccache-windows.tar
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
 
       - name: Package
         run: scripts/ci/package_win_msys2.sh
