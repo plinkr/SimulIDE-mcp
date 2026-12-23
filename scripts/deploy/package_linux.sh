@@ -38,6 +38,12 @@ if [ -n "$EXAMPLES_DIR" ]; then
     cp -r "$EXAMPLES_DIR" "$APPDIR/usr/share/simulide/examples"
 fi
 
+# Licenses
+mkdir -p "$APPDIR/usr/share/doc/simulide"
+for f in COPYING copyright.txt THIRD_PARTY_NOTICES.md LICENSES; do
+    [ -e "$REPO_ROOT/$f" ] && cp -r "$REPO_ROOT/$f" "$APPDIR/usr/share/doc/simulide/"
+done
+
 # Plugins loaded at startup without installing them (see ComponentList::createList)
 if [ -n "${PLUGINS_DIR:-}" ]; then
     [ -d "$PLUGINS_DIR" ] || die "PLUGINS_DIR=$PLUGINS_DIR not found"

@@ -15,6 +15,7 @@ PLUGINS="$PKG/data/plugins"   # Loaded at startup, see ComponentList::createList
 mkdir -p "$PLUGINS"
 
 cp build_XX/executables/*/simulide.exe "$PKG/"
+cp -r COPYING copyright.txt THIRD_PARTY_NOTICES.md LICENSES "$PKG/"
 strip "$PKG/simulide.exe"
 cp plugins/*/build_w/bin/*.dll "$PLUGINS/"
 strip --strip-unneeded "$PLUGINS"/*.dll

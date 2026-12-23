@@ -2,6 +2,7 @@ name: Build Linux
 
 on:
   workflow_dispatch:
+  workflow_call:   # Used by release.yml
   push:
     branches: [mcp]
     paths-ignore: ['**.md', 'LICENSES/**', '.github/workflows/build-windows.yml']
@@ -10,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: build-linux-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

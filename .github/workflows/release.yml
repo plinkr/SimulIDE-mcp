@@ -1,0 +1,47 @@
+name: Release
+
+# Publishes the builds of a tag such as v2.1.0-rc1-mcp1
+on:
+  push:
+    tags: ['v*-mcp*']
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    uses: ./.github/workflows/build-linux.yml
+  windows:
+    uses: ./.github/workflows/build-windows.yml
+
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: Prepare files
+        run: |
+          name="SimulIDE-${GITHUB_REF_NAME#v}"
+          mkdir release
+          mv artifacts/simulide-linux-x86_64/*.AppImage "release/$name-x86_64.AppImage"
+          mv artifacts/simulide-windows-x86_64/SimulIDE "$name-Win64"
+          zip -qr9 "release/$name-Win64.zip" "$name-Win64"
+          cd release
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # As a draft until every file is uploaded
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --prerelease \
+            --title "SimulIDE ${GITHUB_REF_NAME#v}" --notes-file .github/release_notes.md release/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false
