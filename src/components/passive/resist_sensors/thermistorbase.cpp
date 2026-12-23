@@ -22,14 +22,14 @@ ThermistorBase::ThermistorBase( QString type, QString id )
     setVal( 25 );
 
     addPropGroup( { tr("Main"), {
-        new DoubProp<ThermistorBase>("Temp", tr("Current Value"), "ºC"
-                                    , this, &ThermistorBase::getVal, &ThermistorBase::setVal ),
-
         new DoubProp<ThermistorBase>("Min_Temp", tr("Minimum Value"), "ºC"
                                     , this, &ThermistorBase::minVal, &ThermistorBase::setMinVal ),
 
         new DoubProp<ThermistorBase>("Max_Temp", tr("Maximum Value"), "ºC"
                                     , this, &ThermistorBase::maxVal, &ThermistorBase::setMaxVal ),
+
+        new DoubProp<ThermistorBase>("Temp", tr("Current Value"), "ºC"
+                                    , this, &ThermistorBase::getVal, &ThermistorBase::setVal ),
 
         new DoubProp<ThermistorBase>("Dial_Step", tr("Dial Step"), "ºC"
                                     , this, &ThermistorBase::getStep, &ThermistorBase::setStep )
@@ -46,7 +46,7 @@ void ThermistorBase::setPtc( bool ptc )
 
 void ThermistorBase::setMinVal( double min )
 {
-    if( min > m_maxVal ) min = m_maxVal;
+    if( min > m_maxVal ) m_maxVal = min; // Max can be loaded after Min
     m_minVal = min;
 
     updtValue();

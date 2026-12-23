@@ -41,17 +41,18 @@ Strain::Strain( QString type, QString id )
     m_area = QRectF(-12,-20, 24, 24 );
     Dialed::m_areaComp = m_area;
 
+    updateParameters();
     VarResBase::setVal( 0 );
 
     addPropGroup( { tr("Main"), {
-        new DoubProp<Strain>("Force_N", tr("Current Value"), "N"
-                            , this, &Strain::getVal, &Strain::setVal ),
-
         new DoubProp<Strain>("Min_Force_N", tr("Minimum Value"), "N"
                             , this, &Strain::minVal,  &Strain::setMinVal ),
 
         new DoubProp<Strain>("Max_Force_N", tr("Maximum Value"), "N"
                             , this, &Strain::maxVal, &Strain::setMaxVal ),
+
+        new DoubProp<Strain>("Force_N", tr("Current Value"), "N"
+                            , this, &Strain::getVal, &Strain::setVal ),
 
         new DoubProp<Strain>("Dial_Step", tr("Dial Step"), "N"
                             , this, &Strain::getStep, &Strain::setStep )
@@ -76,7 +77,7 @@ void Strain::initialize()
   m_new_resist = m_last_resist;
 
   //setResist ( m_resist);
-  updateStep ();
+  m_needUpdate = true; // Don't stamp here: eNodes are not initialized yet
 }
 
 void Strain::updateStep()

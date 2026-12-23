@@ -266,6 +266,8 @@ class MAINMODULE_EXPORT Circuit : public QGraphicsScene
         QList<Component*> m_oldComps;
         QList<Node*>      m_oldNodes;
         QMap<CompBase*, QString> m_compStrMap;
+        QMap<Component*, QString> m_oldLinks;  // Links of each linker at beginUndoStep()
+        QStringList m_restoreLinks;            // Linkers to be linked again at end of undo/redo
 
         QList<Component*> m_linkers;
 

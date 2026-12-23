@@ -18,10 +18,12 @@ TftController::TftController( QString type, QString id )
 {
     m_graphical = true;
     m_bgrInverted = false;
+    m_mirrorPanel = false;
 
     m_maxX = 0;
     m_maxY = 0;
     m_scale = 1;
+    m_addrBytes = 1;
 
     Simulator::self()->addToUpdateList( this );
 }
@@ -269,11 +271,13 @@ void TftController::writeRam() // Memory Write. Overriden by displays
     uint32_t addrX = m_swapXY ? m_addrY : m_addrX;
     uint32_t addrY = m_swapXY ? m_addrX : m_addrY;
 
-    addrX = m_mirrorX ? m_maxX-addrX : addrX;
-    addrY = m_mirrorY ? m_maxY-addrY : addrY;
+    addrX %= m_maxX+1; // Address can be out of display
+    addrY %= m_maxY+1;
 
-    if( addrX > m_maxX ) addrX -= m_maxX+1;
-    if( addrY > m_maxY ) addrY -= m_maxY+1;
+    bool mirrorX = (m_mirrorX != 0) != m_mirrorPanel;
+
+    addrX = mirrorX   ? m_maxX-addrX : addrX;
+    addrY = m_mirrorY ? m_maxY-addrY : addrY;
 
     m_DDRAM[addrX][addrY] = m_data;
 
@@ -334,9 +338,6 @@ void TftController::clearDDRAM()
 
 void TftController::setRamSize( int x, int y )
 {
-    if( x > 256 || y > 256 ) m_addrBytes = 2;
-    else                     m_addrBytes = 1;
-
     if( m_maxX == 0 ) m_DDRAM.resize( x, std::vector<uint32_t>(y, 0) ); // Resize only first time
 
     m_maxX = x-1;
