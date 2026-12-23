@@ -275,6 +275,13 @@ def test_stm32_runs_firmware(mcp):
     mcp("set_power", on=False)
 
 
+def test_stm32_starts_every_time(mcp):
+    for _ in range(40):
+        mcp("open_circuit", path=str(STM32_ECHO))
+        mcp("sim_run_for", ps=MS)
+        mcp("set_power", on=False)
+
+
 def build_esp(mcp, device, firmware, tx, rx):
     """An ESP32 out of reset with a serial terminal."""
     mcp("new_circuit")

@@ -236,6 +236,7 @@ void QemuDevice::runQemu()
 
     while( !m_arena->running )   // Wait for Qemu running
     {
+        uint64_t simuTime = m_arena->simuTime; // Read it before simuAction, see below
         if( m_arena->simuAction )
         {
             if     ( m_arena->simuAction == SIM_FREQ  ) updtFrequency();
@@ -246,6 +247,9 @@ void QemuDevice::runQemu()
 
             runModuleEvent();
         }
+        // Qemu writes simuAction first and then simuTime. If the action was executed above between
+        // both writes, simuTime is left without action, and Qemu waits forever for us to clear it.
+        else if( simuTime ) m_arena->simuTime = 0;
 
         bool timedOut = timer.elapsed() >= waitTimeoutMs;
         bool exited   = m_qemuProcess.state() == QProcess::NotRunning;
@@ -370,8 +374,7 @@ void QemuDevice::runEvent()
             if( nextTime == now ) runModuleEvent();
             else break;
         }
-        //else qDebug() << "    QemuDevice::runEvent No action" << now/1000 << nextTime/1000;
-        //m_arena->simuTime = 0;
+        else m_arena->simuTime = 0; // Its action was already executed in runQemu()
     }
     //qDebug() << "QemuDevice::runEvent Next"<< nextTime;
 
