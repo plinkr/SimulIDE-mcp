@@ -33,13 +33,22 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
-            build-essential ccache file xvfb xauth desktop-file-utils zlib1g-dev \
-            qtbase5-dev qttools5-dev-tools libqt5svg5-dev qtmultimedia5-dev \
-            libqt5multimedia5-plugins libqt5serialport5-dev \
-            libglib2.0-dev libslirp-dev libgcrypt20-dev libpcre2-dev \
+          packages=(
+            build-essential ccache file xvfb xauth desktop-file-utils zlib1g-dev
+            qtbase5-dev qttools5-dev-tools libqt5svg5-dev qtmultimedia5-dev
+            libqt5multimedia5-plugins libqt5serialport5-dev
+            libglib2.0-dev libslirp-dev libgcrypt20-dev libpcre2-dev
             meson ninja-build
+          )
+          install=(apt-get install -y -q --no-install-recommends "${packages[@]}")
+          sudo apt-get update -q
+          # It takes a few seconds, but the default mirror is sometimes so slow that it needs an hour
+          if ! sudo timeout 120 "${install[@]}" --download-only; then
+            echo "::warning::Slow Ubuntu mirror, using another one"
+            sudo sed -i /azure/d /etc/apt/apt-mirrors.txt
+            sudo apt-get update -q
+          fi
+          sudo "${install[@]}"
           # ccache's g++ goes first, so qmake and make use it without changes
           echo /usr/lib/qt5/bin >> "$GITHUB_PATH"
           echo /usr/lib/ccache  >> "$GITHUB_PATH"
