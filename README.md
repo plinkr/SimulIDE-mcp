@@ -1,7 +1,7 @@
 # SimulIDE 
 
 > **Unofficial fork with an MCP server.** AI agents can build circuits, load firmware, run the
-> simulation and read voltages, pin states and serial text.
+> simulation and read voltages, pin states, serial text and character displays.
 > It follows [Arcachofo/SimulIDE-dev](https://github.com/Arcachofo/SimulIDE-dev) from a pinned
 > development commit. Please report problems with these builds here, not upstream.
 
@@ -52,7 +52,7 @@ can use it to open and save files with your permissions.
 | Simulation | `set_power`, `set_pause`, `sim_run_for`, `get_sim_state`, `set_sim_speed` |
 | Measuring | `read_voltage`, `read_pin_state`, `read_current`, `read_bus`, `read_nets`, `capture_waveform`, `set_display` |
 | Firmware and memory | `load_firmware`, `read_ram`, `write_ram` |
-| Interaction | `press_button`, `release_button`, `set_switch`, `send_key`, `serial_send`, `serial_read`, `set_serial_port_open` |
+| Interaction | `press_button`, `release_button`, `set_switch`, `send_key`, `serial_send`, `serial_read`, `read_display`, `set_serial_port_open` |
 | Debugging | `debug_start`, `debug_stop`, `debug_step`, `debug_run`, `debug_pause`, `debug_state`, `debug_breakpoints` |
 | Application | `simulide_status`, `quit_simulide`, `screenshot`, `app_screenshot`, `zoom_to_fit`, `zoom_to_component` |
 
@@ -61,14 +61,21 @@ Some useful details:
 - `sim_run_for` advances an exact amount of circuit time and pauses, so readings are repeatable. Times
   are in picoseconds: 1 ms is `1000000000`.
 - `list_library` with a `filter` finds the type and name that `add_component` needs.
+- Values accept the usual formats: `4.7 kΩ`, `4.7k`, `10uF`, `16 MHz`. Without a prefix they are in base units,
+  so a frequency of `16` is 16 Hz. Anything unclear, like `2k2`, is an error, and the component is not created.
+- Development boards such as `bluepill`, `DevkitC` or `Nucleo_F103RB` are of type `Subcircuit`, and take firmware
+  like a bare chip. ESP8266 boards also need the ROM mentioned below.
 - MCU pins accept their usual names: `PORTB1`, `PB1` and `RB1` are the same pin.
-- ESP32 needs a full flash image (2, 4, 8 or 16 MB). ESP8266 needs a ROM dump that is not distributed.
+- STM32 needs a raw `.bin`, and ESP32 a full flash image (2, 4, 8 or 16 MB). Both are checked when loading. ESP8266 needs a ROM dump that is not distributed.
 
 ### Development
 
 Builds and tests run on GitHub Actions, see `.github/workflows`. The plugin is in `plugins/mcp`, and
 `tests/ci/test_mcp.py --exe <SimulIDE>` runs the tests against any build. Pushing a tag such as
-`v2.1.0-rc1-mcp1` publishes a release. Licenses are listed in `THIRD_PARTY_NOTICES.md`.
+`v2.1.0-rc1-mcp2` publishes a release; its last part must be the `MCP_VERSION` of `plugins/mcp/mcp.pro`.
+
+The changes to SimulIDE itself are only bug fixes and, for Windows, exported classes. Running the Linux workflow
+with the `original` option builds the plugin for an unmodified SimulIDE and shows what depends on them. Licenses are listed in `THIRD_PARTY_NOTICES.md`.
 
 ---
 
