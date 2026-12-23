@@ -243,6 +243,23 @@ void RemoteServer::requireStopped()
         throw QString( "simulation is running; power it off first with set_power {on: false}" );
 }
 
+static bool isChip( Component* comp )
+{
+    return dynamic_cast<Mcu*>( comp ) || dynamic_cast<QemuDevice*>( comp );
+}
+
+// Development boards are subcircuits, with the chip inside. It is the main
+// Component of the board: SimulIDE shows its menu and saves its properties.
+static Component* boardChip( Component* board )
+{
+    for( QGraphicsItem* item : board->childItems() )
+    {
+        Component* comp = dynamic_cast<Component*>( item );
+        if( comp && comp->isMainComp() && isChip( comp ) ) return comp;
+    }
+    return nullptr;
+}
+
 static ComProperty* findProp( Component* comp, const QString& name )
 {
     ComProperty* found = nullptr;
@@ -252,6 +269,26 @@ static ComProperty* findProp( Component* comp, const QString& name )
     return found;
 }
 
+// The Component that has this property: itself or the chip of a board
+static Component* propOwner( Component* comp, const QString& name )
+{
+    if( findProp( comp, name ) ) return comp;
+    Component* chip = boardChip( comp );
+    return chip && findProp( chip, name ) ? chip : comp;
+}
+
+// Properties of the chip that belong to a board. The others are about how it is drawn.
+static QList<ComProperty*> chipProps( Component* board )
+{
+    QList<ComProperty*> props;
+    if( Component* chip = boardChip( board ) )
+        for( const propGroup& group : *chip->properties() )
+            for( ComProperty* p : group.propList )
+                if( !( group.flags & ( groupHidden | groupNoCopy ) ) && !( p->flags() & propHidden )
+                 && !p->name().isEmpty() && !findProp( board, p->name() ) ) props.append( p );
+    return props;
+}
+
 static QString unknownProp( Component* comp, const QString& name )
 {
     QStringList names;
@@ -259,13 +296,14 @@ static QString unknownProp( Component* comp, const QString& name )
         for( ComProperty* p : group.propList )
             if( !( group.flags & groupHidden ) && !( p->flags() & propHidden ) && !p->name().isEmpty() )
                 names.append( p->name() );
+    for( ComProperty* p : chipProps( comp ) ) names.append( p->name() );
     return QString( "%1 has no property '%2'. Properties of this component: %3" )
             .arg( comp->getUid(), name, names.join( ", " ) );
 }
 
 static QJsonObject propToJson( Component* comp, const QString& name )
 {
-    ComProperty* prop = findProp( comp, name );
+    ComProperty* prop = findProp( propOwner( comp, name ), name );
     if( !prop ) throw unknownProp( comp, name );
 
     QJsonObject res{ { "value", prop->getValStr() } };
@@ -283,7 +321,8 @@ static QJsonObject setProp( Component* comp, const QString& name, const QJsonVal
         throw QString( "the value of property '%1' must be a string" ).arg( name );
     QString text = value.toVariant().toString();
 
-    ComProperty* prop = findProp( comp, name );
+    Component* owner = propOwner( comp, name );
+    ComProperty* prop = findProp( owner, name );
     if( !prop )
     {
         // Some components still accept old names, but they don't understand units
@@ -293,11 +332,11 @@ static QJsonObject setProp( Component* comp, const QString& name, const QJsonVal
     }
     text = normalizeValue( prop, text );
 
-    QemuDevice* dev = dynamic_cast<QemuDevice*>( comp );
+    QemuDevice* dev = dynamic_cast<QemuDevice*>( owner );
     if( dev && name == "Program" && !text.isEmpty() && !text.startsWith( ":/" ) )
         checkFirmware( dev->name(), QFileInfo( Circuit::self()->getFilePath() ).absoluteDir().absoluteFilePath( text ) );
 
-    if( !comp->setPropStr( name, text ) )
+    if( !owner->setPropStr( name, text ) )
         throw QString( "property '%1' of %2 can not be changed" ).arg( name, comp->getUid() );
     return propToJson( comp, name );
 }
@@ -358,14 +397,55 @@ QJsonObject RemoteServer::cmdCircuitOpen( const QJsonObject& args )
     return QJsonObject{ { "path", Circuit::self()->getFilePath() } };
 }
 
+static void setFirmware( Component* chip, const QString& path )
+{
+    if( QemuDevice* dev = dynamic_cast<QemuDevice*>( chip ) ) dev->setFirmware( path );
+    else dynamic_cast<Mcu*>( chip )->load( path );
+}
+
+// Firmware paths are relative to the folder of the circuit, but SimulIDE does
+// not update them when it changes: the firmware would be lost in the saved file.
+void RemoteServer::setCircuitPath( const QString& path )
+{
+    Circuit* circ = Circuit::self();
+    QDir from = QFileInfo( circ->getFilePath() ).absoluteDir();
+    QDir to   = QFileInfo( path ).absoluteDir();
+
+    QMap<Component*, QString> firmware;
+    if( from != to )
+        for( Component* comp : *circ->compList() )
+        {
+            Component* chip = isChip( comp ) ? comp : boardChip( comp );
+            if( !chip ) continue;
+
+            Mcu* mcu = dynamic_cast<Mcu*>( chip );
+            if( mcu && mcu->savePGM() ) continue;               // The program is in the circuit
+            QString file = mcu ? mcu->program() : dynamic_cast<QemuDevice*>( chip )->firmware();
+            if( file.isEmpty() || file.startsWith( ":/" ) ) continue;
+
+            file = QDir::cleanPath( from.absoluteFilePath( file ) );
+            if( QFileInfo::exists( file ) ) firmware[chip] = file;
+        }
+    if( !firmware.isEmpty() ) requireStopped();                 // It is loaded again
+
+    circ->setFilePath( path );
+    for( auto it = firmware.constBegin(); it != firmware.constEnd(); ++it ) setFirmware( it.key(), it.value() );
+}
+
 QJsonObject RemoteServer::cmdCircuitSave( const QJsonObject& args )
 {
     QString path = args.value( "path" ).toString();
     if( path.isEmpty() ) path = Circuit::self()->getFilePath();
     if( path.isEmpty() ) throw QString( "no file path; pass 'path' (circuit was never saved)" );
     if( !path.endsWith( ".sim2" ) ) path += ".sim2";
-    if( !Circuit::self()->saveCircuit( path ) ) throw QString( "failed to save: " + path );
-    Circuit::self()->setFilePath( path );
+
+    QString oldPath = Circuit::self()->getFilePath();
+    setCircuitPath( path );
+    if( !Circuit::self()->saveCircuit( path ) )
+    {
+        setCircuitPath( oldPath );
+        throw QString( "failed to save: " + path );
+    }
     return QJsonObject{ { "path", path } };
 }
 
@@ -498,6 +578,7 @@ QJsonObject RemoteServer::cmdCompProps( const QJsonObject& args )
     for( const propGroup& group : *comp->properties() )
         for( ComProperty* p : group.propList )
             if( !p->name().isEmpty() ) props[p->name()] = p->getValStr();   // Not the separators
+    for( ComProperty* p : chipProps( comp ) ) props[p->name()] = p->getValStr();
     return QJsonObject{ { "id", comp->getUid() }, { "props", props } };
 }
 
@@ -681,14 +762,16 @@ QJsonObject RemoteServer::cmdMcuLoad( const QJsonObject& args )
     if( path.isEmpty() ) throw QString( "missing 'path' argument" );
     if( !QFileInfo( path ).isFile() ) throw QString( "file not found: " + path );
 
-    if( QemuDevice* dev = dynamic_cast<QemuDevice*>( comp ) )   // STM32, ESP32...
+    Component* chip = isChip( comp ) ? comp : boardChip( comp );
+    if( !chip ) throw QString( "component '%1' is not an MCU, or a board with one" ).arg( comp->getUid() );
+
+    if( QemuDevice* dev = dynamic_cast<QemuDevice*>( chip ) )   // STM32, ESP32...
     {
         checkFirmware( dev->name(), path );
         dev->setFirmware( path );
         return QJsonObject{ { "id", comp->getUid() }, { "program", dev->firmware() } };
     }
-    Mcu* mcu = dynamic_cast<Mcu*>( comp );
-    if( !mcu ) throw QString( "component '%1' is not an MCU" ).arg( comp->getUid() );
+    Mcu* mcu = dynamic_cast<Mcu*>( chip );
     if( !mcu->load( path ) ) throw QString( "failed to load firmware: " + path );
     return QJsonObject{ { "id", comp->getUid() }, { "program", mcu->program() } };
 }

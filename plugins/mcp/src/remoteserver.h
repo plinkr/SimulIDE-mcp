@@ -108,6 +108,7 @@ class RemoteServer : public QObject
         Pin*       getPinArg( const QJsonObject& args, const char* key );
         Connector* getConnector( const QJsonObject& args, const char* key );  // throws if missing
         void       requireStopped();                            // throws if sim running
+        void setCircuitPath( const QString& path );
         void       runForPs( uint64_t ps, qint64 timeoutMs );   // precise timed run, then pause; throws on timeout/stop
         QJsonObject debugInfo();                                // debug session state (v2)
         void       suppressModifiedDialog();                    // avoid modal save dialog

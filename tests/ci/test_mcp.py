@@ -2,6 +2,7 @@
 """Drive SimulIDE through its MCP server and check the results as text."""
 
 import argparse
+import functools
 import hashlib
 import json
 import math
@@ -20,6 +21,7 @@ from app import App, run_main
 ROOT = Path(__file__).resolve().parents[2]
 BLINK_HEX = Path(__file__).with_name("pic16f877_blink.hex")
 STM32_ECHO = ROOT / "plugins/stm32/resources/STM32/examples/serial_echo/stm32_serial_echo.sim2"
+STM32_BIN = next(STM32_ECHO.parent.rglob("serial_echo.ino.bin"))
 MICROPYTHON_URL = "https://micropython.org/resources/firmware/ESP32_GENERIC-20260824-v1.29.0.bin"
 MICROPYTHON_SHA256 = "e67ad6015a0a504c1fec9aa9bbf589d0432ed28e62546f4f8dd8a147f8bd95f6"
 MS = 10**9   # picoseconds
@@ -421,21 +423,115 @@ def build_esp(mcp, device, firmware, tx, rx):
     return terminal
 
 
-def test_esp32_runs_micropython(mcp, tmp):
+@functools.lru_cache(maxsize=None)
+def micropython_image():
+    """Full flash image, or None if it can't be downloaded."""
     try:
         request = urllib.request.Request(MICROPYTHON_URL, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(request, timeout=60) as response:
             data = response.read()
     except OSError as error:
         print("    SKIPPED, no download:", error)
-        return
+        return None
     equal(hashlib.sha256(data).hexdigest(), MICROPYTHON_SHA256)
-    firmware = tmp / "micropython.bin"
-    firmware.write_bytes((b"\xff" * 0x1000 + data).ljust(4 * 2**20, b"\xff"))   # Full flash image
-    terminal = build_esp(mcp, "Esp32", firmware, "G01", "G03")
+    return (b"\xff" * 0x1000 + data).ljust(4 * 2**20, b"\xff")
+
+
+def check_micropython(mcp, terminal):
     wait_for_text(mcp, terminal, ">>>")
     mcp("serial_send", id=terminal, text="print(1234*5678)\r\n")
     wait_for_text(mcp, terminal, "7006652")
+    mcp("set_power", on=False)
+
+
+def test_esp32_runs_micropython(mcp, tmp):
+    if not micropython_image():
+        return
+    firmware = tmp / "micropython.bin"
+    firmware.write_bytes(micropython_image())
+    check_micropython(mcp, build_esp(mcp, "Esp32", firmware, "G01", "G03"))
+
+
+def build_board(mcp, name, tx, rx, baudrate):
+    """A development board with a serial terminal. It does not need anything else."""
+    mcp("new_circuit")
+    board = mcp("add_component", type="Subcircuit", name=name, x=0, y=0)["id"]
+    terminal = mcp("add_component", type="SerialTerm", x=-300, y=0, props={"Baudrate": baudrate})["id"]
+    mcp("connect_pins", start=f"{board}-{tx}", end=f"{terminal}-pin1")
+    mcp("connect_pins", start=f"{board}-{rx}", end=f"{terminal}-pin0")
+    return board, terminal
+
+
+def test_esp32_board(mcp, tmp):
+    if not micropython_image():
+        return
+    firmware = tmp / "micropython.bin"
+    firmware.write_bytes(micropython_image())
+    board, terminal = build_board(mcp, "DevkitC", "TX", "RX", "115200")
+    mcp("load_firmware", id=board, path=str(firmware))
+    check_micropython(mcp, terminal)
+
+
+def test_stm32_board(mcp, tmp):
+    board, terminal = build_board(mcp, "bluepill", "PA09", "PA10", "9600")
+    assert "Program" in mcp("get_properties", id=board)["props"]
+    mcp.fails("set_property", "Program", id=board, prop="Programm", value="x")
+    mcp.fails("load_firmware", "objcopy", id=board, path=str(BLINK_HEX))
+    mcp("load_firmware", id=board, path=str(STM32_BIN))
+    # Saving in another folder must not lose the firmware
+    path = tmp / "some" / "folder" / "board.sim2"
+    path.parent.mkdir(parents=True)
+    mcp("save_circuit", path=str(path))
+    mcp("new_circuit")
+    mcp("open_circuit", path=str(path))
+    wait_for_text(mcp, terminal, "Serial echo Test")
+    mcp("serial_send", id=terminal, text="hello board")
+    wait_for_text(mcp, terminal, "hello board")
+    mcp("set_power", on=False)
+
+
+def test_every_board_accepts_firmware(mcp, tmp):
+    esp32, others = tmp / "esp32.bin", tmp / "others.bin"
+    others.write_bytes(empty_esp32c3_image())
+    image = bytearray(empty_esp32c3_image())
+    image[0:8], image[0x1000:0x1008] = b"\xff" * 8, image[0:8]
+    esp32.write_bytes(image)
+    boards = [e for e in mcp("list_library")["library"] if e["type"] == "Subcircuit"]
+    assert len(boards) >= 11, boards
+    for board in boards:
+        name, category = board["name"], board["category"]
+        firmware = STM32_BIN if category == "STM32" else esp32 if category == "Esp32" else others
+        mcp("new_circuit")
+        chip = mcp("add_component", type="Subcircuit", name=name, x=0, y=0)["id"]
+        factory = "factory_WROOM-02.bin" if name == "Esp01_AT" else ""
+        assert mcp("get_property", id=chip, prop="Program")["value"].endswith(factory)
+        mcp("load_firmware", id=chip, path=str(firmware))
+        path = tmp / name / "saved.sim2"
+        path.parent.mkdir()
+        mcp("save_circuit", path=str(path))
+        mcp("new_circuit")
+        mcp("open_circuit", path=str(path))
+        program = mcp("get_property", id=chip, prop="Program")["value"]
+        equal((path.parent / program).resolve(), firmware.resolve())
+
+
+def test_saving_elsewhere_keeps_the_firmware(mcp, tmp):
+    mcu, _, _ = build_blink(mcp)
+    mcp("load_firmware", id=mcu, path=str(BLINK_HEX))
+    for folder in ("one", "two/three"):
+        path = tmp / folder / "blink.sim2"
+        path.parent.mkdir(parents=True)
+        mcp("sim_run_for", ps=MS)
+        mcp.fails("save_circuit", "simulation is running", path=str(path))
+        mcp("set_power", on=False)
+        mcp("save_circuit", path=str(path))
+        mcp("sim_run_for", ps=MS)
+        mcp("save_circuit")   # Same folder
+        mcp("set_power", on=False)
+    mcp("new_circuit")
+    mcp("open_circuit", path=str(path))
+    mcp("sim_run_for", ps=250 * MS, timeout_ms=120000)
+    equal(mcp("read_pin_state", pin=f"{mcu}-PB1")["output_state"], True)
     mcp("set_power", on=False)
 
 
