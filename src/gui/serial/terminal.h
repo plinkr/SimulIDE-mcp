@@ -24,9 +24,6 @@ class Terminal : public QDialog, public Updatable, private Ui::Terminal
 
         void received( uint8_t byte ) ;
 
-        QString receivedText() { return dataTextEdit->toPlainText(); }
-        void clearReceived() { dataTextEdit->clear(); }
-
     signals:
         void sendBytes( QByteArray data );
         void closed();

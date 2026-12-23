@@ -48,8 +48,6 @@ class BaseDebugger : public Compiler    // Base Class for all debuggers
         static QString getValueInFile( QString line, QString word );
 
         int flashToSourceSize() { return m_flashToSource.size(); }
-        bool isMappedAddr( int addr ) { return m_flashToSource.contains( addr ); }
-        codeLine_t lineAtAddr( int addr ) { return m_flashToSource.value( addr ); }
         
         bool m_stepOver;
 

@@ -7,7 +7,7 @@
 
 #pragma once
 
-class Updatable
+class MAINMODULE_EXPORT Updatable
 {
     public:
         Updatable();

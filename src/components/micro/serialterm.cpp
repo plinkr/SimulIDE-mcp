@@ -149,16 +149,6 @@ void SerialTerm::sendByteArray( QByteArray data )
     m_uartData += data;
 }
 
-QString SerialTerm::receivedText( bool clear )
-{
-    // While running, the solver thread can be writing: the Terminal is updated in every frame anyway
-    if( !Simulator::self()->isRunning() || Simulator::self()->isPaused() ) m_terminal->updateStep();
-
-    QString text = m_terminal->receivedText();
-    if( clear ) m_terminal->clearReceived();
-    return text;
-}
-
 void SerialTerm::sendByte( uint8_t data )
 {
     m_uartData += data;

@@ -14,8 +14,11 @@
 
 #include <QObject>
 #include <QJsonObject>
+#include <QPointer>
 
+class CodeEditor;
 class Component;
+class ExactRun;
 class Pin;
 class Connector;
 
@@ -114,6 +117,9 @@ class RemoteServer : public QObject
         QJsonObject debugInfo();                                // debug session state (v2)
         void       suppressModifiedDialog();                    // avoid modal save dialog
         QJsonObject compToJson( Component* comp );
+
+        ExactRun* m_exactRun;
+        QPointer<CodeEditor> m_debugDoc;    // Source being debugged
 
  static RemoteServer* m_pSelf;
 };

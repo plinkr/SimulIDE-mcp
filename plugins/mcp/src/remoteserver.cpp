@@ -10,6 +10,7 @@
  ***************************************************************************/
 
 #include "remoteserver.h"
+#include "exactrun.h"
 #include "firmware.h"
 #include "propvalue.h"
 #include "textdisplay.h"
@@ -29,6 +30,7 @@
 #include <QPainter>
 #include <QBuffer>
 #include <QClipboard>
+#include <QTextEdit>
 #include <QRegularExpression>
 
 #include "circuitwidget.h"
@@ -67,6 +69,7 @@ RemoteServer* RemoteServer::m_pSelf = nullptr;
 
 RemoteServer::RemoteServer( QObject* parent )
     : QObject( parent )
+    , m_exactRun( nullptr )
 {
     m_pSelf = this;
 }
@@ -839,8 +842,18 @@ QJsonObject RemoteServer::cmdSerialRead( const QJsonObject& args )
     Component* comp = getComp( args );
     SerialTerm* st = dynamic_cast<SerialTerm*>( comp );
     if( !st ) throw QString( "component '%1' is not a SerialTerm" ).arg( comp->getUid() );
-    return QJsonObject{ { "id", comp->getUid() },
-                        { "text", st->receivedText( args.value( "clear" ).toBool( false ) ) } };
+
+    // The text is only in its Terminal, a dialog that can be hidden. The last one with this title is the good
+    // one: the others are from deleted Components.
+    QDialog* terminal = nullptr;
+    for( QDialog* dialog : MainWindow::self()->findChildren<QDialog*>( QString(), Qt::FindDirectChildrenOnly ) )
+        if( dialog->inherits( "Terminal" ) && dialog->windowTitle() == st->idLabel() ) terminal = dialog;
+    QTextEdit* received = terminal ? terminal->findChild<QTextEdit*>( "dataTextEdit" ) : nullptr;
+    if( !received ) throw QString( "terminal of '%1' not found" ).arg( comp->getUid() );
+
+    QString text = received->toPlainText();
+    if( args.value( "clear" ).toBool( false ) ) received->clear();
+    return QJsonObject{ { "id", comp->getUid() }, { "text", text } };
 }
 
 QJsonObject RemoteServer::cmdDisplayRead( const QJsonObject& args )
@@ -1081,10 +1094,11 @@ QJsonObject RemoteServer::cmdPinBus( const QJsonObject& args )
 void RemoteServer::runForPs( uint64_t ps, qint64 timeoutMs )
 {
     Simulator* sim = Simulator::self();
-    uint64_t target = sim->runFor( ps );
+    if( !m_exactRun ) m_exactRun = new ExactRun();   // Never deleted: at exit, the Simulator is deleted first
+    m_exactRun->start( ps );
     if( !sim->isRunning() ) CircuitWidget::self()->powerCircOn();
 
-    // Wait (GUI thread, nested loop) until the simulator pauses at target
+    // Wait (GUI thread, nested loop) until it gets there
     QEventLoop loop;
     QTimer tick;
     tick.setInterval( 2 );
@@ -1094,7 +1108,7 @@ void RemoteServer::runForPs( uint64_t ps, qint64 timeoutMs )
     QElapsedTimer stalled;
     stalled.start();
     uint64_t lastTime = sim->circTime();
-    while( true )
+    while( !m_exactRun->finished() )
     {
         if( sim->circTime() > lastTime+1000000 )         // Without its emulator it still advances 1 ps per frame
         {
@@ -1103,7 +1117,7 @@ void RemoteServer::runForPs( uint64_t ps, qint64 timeoutMs )
         }
         else if( stalled.elapsed() > 10000 )             // Not even 1 us in 10 s
         {
-            sim->runFor( 0 );
+            m_exactRun->start( 0 );
             throw QString( "circuit time is stuck at %1 ps. If there is an STM32 or ESP32, its emulator"
                            " did not start: check that the firmware is a valid image for that chip"
                            " (ESP32 needs a full flash image)" ).arg( lastTime );
@@ -1114,10 +1128,10 @@ void RemoteServer::runForPs( uint64_t ps, qint64 timeoutMs )
                 throw QString( "simulation error while running" );
             throw QString( "simulation stopped while running" );
         }
-        if( sim->isPaused() && sim->circTime() >= target ) return;
         if( wall.elapsed() > timeoutMs )
         {
-            sim->runFor( 0 );                            // Forget the target and pause as soon as possible
+            uint64_t target = m_exactRun->target();
+            m_exactRun->start( 0 );                       // Forget the target and pause as soon as possible
             throw QString( "sim_run_for timed out after %1 ms (circuit time %2 ps, target %3 ps)"
                           ": simulation is slower than requested wall time" )
                     .arg( timeoutMs ).arg( sim->circTime() ).arg( target );
@@ -1168,6 +1182,14 @@ QJsonObject RemoteServer::cmdPinWaveform( const QJsonObject& args )
 // ---------------------------------------------------------------------------
 // v2: MCU source-level debugging (drives the editor debugger)
 
+// Line of the source at each address of the program. It is protected, but a derived class can name it
+class SourceMap : public BaseDebugger
+{
+    public:
+        static const QMap<int, codeLine_t>& of( BaseDebugger* debugger )
+        { return debugger->*( &SourceMap::m_flashToSource ); }
+};
+
 QJsonObject RemoteServer::debugInfo()
 {
     EditorWindow* ew = EditorWindow::self();
@@ -1179,24 +1201,20 @@ QJsonObject RemoteServer::debugInfo()
         { "started", ew->debugStarted() },
         { "state",   stateNames.value( (int)ew->debugState(), "unknown" ) },
     };
-    codeLine_t dl = ew->debugLine();
-    if( ew->debugStarted() && !dl.file.isEmpty() )  // Not set until the first step
-    {
-        res["line"]      = dl.lineNumber;
-        res["line_file"] = dl.file;
-    }
     if( eMcu::self() )
     {
         uint pc = eMcu::self()->cpu()->getPC();
         res["pc"]    = (int)pc;
         res["cycle"] = QString::number( eMcu::self()->cycle() );
-        if( BaseDebugger* dbg = ew->debugger() )
-            if( dbg->isMappedAddr( (int)pc ) )
+        if( ew->debugStarted() )
+        {
+            codeLine_t line = SourceMap::of( ew->debugger() ).value( (int)pc );   // None in code without source
+            if( !line.file.isEmpty() )
             {
-                codeLine_t cl = dbg->lineAtAddr( (int)pc );
-                res["pc_file"] = cl.file;
-                res["pc_line"] = cl.lineNumber;
+                res["line"]      = line.lineNumber;
+                res["line_file"] = line.file;
             }
+        }
     }
     return res;
 }
@@ -1236,7 +1254,8 @@ QJsonObject RemoteServer::cmdDebugStart( const QJsonObject& args )
         QThread::msleep( 5 );
         QCoreApplication::processEvents();
     }
-    if( ew->debugger()->flashToSourceSize() == 0 && !ew->debugFile().endsWith( ".as" ) ) // Scripts don't need it
+    m_debugDoc = ew->getCodeEditor();
+    if( ew->debugger()->flashToSourceSize() == 0 && !m_debugDoc->getFile().endsWith( ".as" ) ) // Scripts don't need it
     {
         ew->stop();
         throw QString( "can not debug: no line of the source is related to the firmware. Without a compiler"
@@ -1251,6 +1270,7 @@ QJsonObject RemoteServer::cmdDebugStop( const QJsonObject& )
     EditorWindow* ew = EditorWindow::self();
     if( !ew->debugStarted() ) throw QString( "no debug session running" );
     ew->stop();
+    m_debugDoc = nullptr;
     return QJsonObject{ { "done", true }, { "started", ew->debugStarted() } };
 }
 
@@ -1306,7 +1326,7 @@ QJsonObject RemoteServer::cmdDebugBreak( const QJsonObject& args )
 {
     EditorWindow* ew = EditorWindow::self();
     if( !ew->debugStarted() ) throw QString( "no debug session running; call debug_start first" );
-    CodeEditor* doc = ew->debugDoc();
+    CodeEditor* doc = m_debugDoc ? m_debugDoc.data() : ew->getCodeEditor();   // Started from the window
     if( !doc ) throw QString( "no debug document" );
 
     QList<int>* bps = doc->getBreakPoints();
@@ -1321,7 +1341,7 @@ QJsonObject RemoteServer::cmdDebugBreak( const QJsonObject& args )
     }
     QJsonArray lines;
     for( int line : *bps ) lines.append( line );
-    return QJsonObject{ { "breakpoints", lines }, { "file", ew->debugFile() } };
+    return QJsonObject{ { "breakpoints", lines }, { "file", doc->getFile() } };
 }
 
 QJsonObject RemoteServer::cmdMcuRamRead( const QJsonObject& args )

@@ -34,7 +34,6 @@ class MAINMODULE_EXPORT SerialTerm : public Component, public UsartModule, publi
         void setSerialMon( bool s );
 
         void sendByteArray( QByteArray data );
-        QString receivedText( bool clear=false ); // Text shown in the Terminal
         virtual void sendByte( uint8_t data ) override;
 
         virtual void setIdLabel( QString id ) override;

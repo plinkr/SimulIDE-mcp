@@ -37,9 +37,6 @@ class MAINMODULE_EXPORT EditorWindow : public EditorWidget, public Updatable
         };
 
         BaseDebugger* debugger() { return m_debugger; }
-        CodeEditor*   debugDoc()  { return m_debugDoc; }
-        QString       debugFile() { return m_debugFile; }
-        codeLine_t    debugLine() { return m_debugLine; }
 
         virtual void updateStep() override;
 
