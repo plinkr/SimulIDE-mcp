@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start SimulIDE with a plugin and a circuit, and check its text log.
+"""Start SimulIDE with some plugins and a circuit, and check its text log.
 
 Passes when every expected message appears and the program is still running a
 few seconds later. Standard library only; works on Linux and Windows.
@@ -123,7 +123,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--circuit", type=Path, required=True)
-    parser.add_argument("--plugin", type=Path, action="append", default=[])
+    parser.add_argument("--plugin", type=Path, nargs="+", default=[])
     parser.add_argument("--timeout", type=float, default=90)
     parser.add_argument("--no-console", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()

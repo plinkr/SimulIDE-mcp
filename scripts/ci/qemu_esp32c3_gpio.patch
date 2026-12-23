@@ -1,0 +1,36 @@
+Fix missing return value and return types in the ESP32-C3 GPIO model.
+
+Reading GPIO_IN with unchanged inputs returned an undefined value, and
+GCC 14 or newer rejects the file.
+
+diff --git a/src/hw/xtensa/esp32c3/esp32c3_gpio.c b/src/hw/xtensa/esp32c3/esp32c3_gpio.c
+index 4f5f0ee..543c208 100644
+--- a/src/hw/xtensa/esp32c3/esp32c3_gpio.c
++++ b/src/hw/xtensa/esp32c3/esp32c3_gpio.c
+@@ -105,7 +105,7 @@ static uint32_t esp32c3_gpio_read_inputs(ESP32C3GPIOState *s)
+ {
+     uint32_t new_input = readReg(ESP32C3_GPIO_BRIDGE_BASE + GPIO_IN_REG) & ESP32C3_GPIO_MASK;
+ 
+-    if( s->gpio_in == new_input ) return;
++    if( s->gpio_in == new_input ) return new_input;
+     uint32_t old_input = s->gpio_in;
+     s->gpio_in = new_input;
+ 
+@@ -152,7 +152,7 @@ static uint64_t esp32c3_gpio_read(void *opaque, hwaddr addr, uint size)
+     return 0;
+ }
+ 
+-static write_OUT( ESP32C3GPIOState *s, uint32_t val )
++static void write_OUT( ESP32C3GPIOState *s, uint32_t val )
+ {
+     if( val == s->gpio_out ) return;
+     s->gpio_out = val;
+@@ -160,7 +160,7 @@ static write_OUT( ESP32C3GPIOState *s, uint32_t val )
+     writeReg( ESP32C3_GPIO_BRIDGE_BASE+GPIO_OUT_REG, val );
+ }
+ 
+-static write_ENABLE( ESP32C3GPIOState *s, uint32_t val )
++static void write_ENABLE( ESP32C3GPIOState *s, uint32_t val )
+ {
+     if( val == s->gpio_enable ) return;
+     s->gpio_enable = val;
