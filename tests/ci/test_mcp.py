@@ -4,6 +4,8 @@
 import argparse
 import hashlib
 import json
+import math
+import re
 import socket
 import sys
 import threading
@@ -135,6 +137,128 @@ def test_build_circuit(mcp):
     mcp.fails("read_voltage", "Pins of this component: ", pin=f"{mcu}-PB9")
     mcp.fails("load_firmware", "file not found", id=mcu, path="/no/such/file.hex")
     mcp.fails("load_firmware", "not an MCU", id=res, path=str(BLINK_HEX))
+
+
+def build_divider(mcp, lower, **props):
+    """5 V through 1 kΩ to another component, that goes to ground."""
+    mcp("new_circuit")
+    volt = mcp("add_component", type="Fixed Voltage", x=-200, y=0,
+               props={"Voltage": "5 V", "Out": "true"})["id"]
+    upper = mcp("add_component", type="Resistor", x=-100, y=0, props={"Resistance": "1 kΩ"})["id"]
+    lower = mcp("add_component", type=lower, x=0, y=0, props=props)["id"]
+    ground = mcp("add_component", type="Ground", x=100, y=100)["id"]
+    for start, end in ((f"{volt}-outnod", f"{upper}-lPin"), (f"{upper}-rPin", f"{lower}-lPin"),
+                       (f"{lower}-rPin", f"{ground}-Gnd")):
+        mcp("connect_pins", start=start, end=end)
+    return lower
+
+
+def test_resistance_formats(mcp):
+    res = build_divider(mcp, "Resistor")
+    for text, ohms in (
+            ("330 Ω", 330), ("330Ω", 330), ("330", 330), ("330 ohm", 330), ("330 \u2126", 330),
+            ("4.7 kΩ", 4700), ("4.7kΩ", 4700), ("4.7 k", 4700), ("4.7k", 4700), ("4.7K", 4700),
+            ("4.7 K", 4700), ("4.7 KΩ", 4700), ("4700", 4700), ("4700 Ω", 4700), ("4.7e3", 4700),
+            ("0.0047 MΩ", 4700), (" 4.7  kohms ", 4700), ("1M", 1e6), ("1 MΩ", 1e6),
+            ("20000 mΩ", 20), ("4700", 4700), ("2200 ", 2200)):
+        reply = mcp("set_property", id=res, prop="Resistance", value=text)
+        near(reply["base_value"], ohms, ohms * 1e-6)
+        equal(reply["base_unit"], "Ω")
+        mcp("sim_run_for", ps=MS)
+        expected = 5 * ohms / (1000 + ohms)
+        near(mcp("read_voltage", pin=f"{res}-lPin")["voltage"], expected, expected * 0.001)
+    names = mcp("get_properties", id=res)["props"]
+    assert "Resistance" in names and "" not in names, names
+    for text in ("", "abc", "2k2", "4R7", "1,5 kΩ", "10 V", "10 kV", "10 uF", "k", "1 kk", "1e999", "0x10"):
+        mcp.fails("set_property", "invalid value", id=res, prop="Resistance", value=text)
+        equal(mcp("get_property", id=res, prop="Resistance")["base_value"], 2200)
+    mcp("set_power", on=False)
+
+
+def test_capacitance_formats(mcp):
+    cap = build_divider(mcp, "Capacitor")
+    for text, farads in (
+            ("10 µF", 1e-5), ("10uF", 1e-5), ("10 uF", 1e-5), ("10 \u03bcF", 1e-5), ("10u", 1e-5),
+            ("0.01 mF", 1e-5), ("10000nF", 1e-5), ("1e-5 F", 1e-5), ("1e-5", 1e-5), ("100n", 1e-7)):
+        reply = mcp("set_property", id=cap, prop="Capacitance", value=text)
+        near(reply["base_value"], farads, farads * 1e-6)
+        mcp("sim_run_for", ps=round(1000 * farads * 1e12))   # One time constant
+        near(mcp("read_voltage", pin=f"{cap}-lPin")["voltage"], 5 * (1 - math.exp(-1)), 0.1)
+        mcp("set_power", on=False)
+
+
+def test_other_values(mcp, tmp):
+    mcp("new_circuit")
+    add = lambda kind, **props: mcp("add_component", type=kind, x=0, y=0, props=props)["id"]
+    clock, terminal, led = add("Clock"), add("SerialTerm"), add("Led")
+    for component, prop, text, value, unit in (
+            (clock, "Freq", "16 MHz", 16e6, "Hz"), (clock, "Freq", "16MHz", 16e6, "Hz"),
+            (clock, "Freq", "32768", 32768, "Hz"), (clock, "Voltage", "3300mV", 3.3, "V"),
+            # These are always shown in the same unit
+            (terminal, "Baudrate", "115200", 115200, "Bd"), (terminal, "Baudrate", "9600 _Bd", 9600, "Bd"),
+            (terminal, "Baudrate", "19200 Bd", 19200, "Bd"), (terminal, "Baudrate", "57.6k", 57600, "Bd"),
+            (terminal, "DataBits", "8 bits", 8, "bits")):
+        reply = mcp("set_property", id=component, prop=prop, value=text)
+        near(reply["base_value"], value, value * 1e-6)
+        equal(reply["base_unit"], unit)
+    mcp.fails("set_property", "must be an integer", id=terminal, prop="Baudrate", value="9600.5")
+    mcp.fails("set_property", "'true' or 'false'", id=led, prop="Grounded", value="yes")
+    mcp.fails("set_property", "Valid values: ", id=led, prop="Color", value="Pink")
+    mcp.fails("set_property", "Properties of this component: ", id=led, prop="Colour", value="Red")
+    mcp.fails("get_property", "Properties of this component: ", id=led, prop="Colour")
+    equal(mcp("set_property", id=led, prop="Grounded", value=True)["value"], "true")   # Not only text
+    equal(mcp("set_property", id=led, prop="Color", value="Red")["value"], "Red")
+
+    sensor = add("DS18B20")
+    for text in ("30 °C", "30 ºC", "30"):   # Two different characters
+        equal(mcp("set_property", id=sensor, prop="Temp", value=text)["base_value"], 30)
+        equal(mcp("get_properties", id=sensor)["props"]["Temp"], "30 °C")
+
+    # A unit without base, as SimulIDE used to save it
+    res = add("Resistor", Resistance="1 kΩ")
+    path = tmp / "prefix.sim2"
+    mcp("save_circuit", path=str(path))
+    text = path.read_text(encoding="utf-8")
+    assert 'Resistance="1 kΩ"' in text, text
+    path.write_text(text.replace('Resistance="1 kΩ"', 'Resistance="1 k"'), encoding="utf-8")
+    mcp("open_circuit", path=str(path))
+    equal(mcp("get_property", id=res, prop="Resistance")["base_value"], 1000)
+    equal(mcp("set_property", id=res, prop="Resistance", value="4700")["base_value"], 4700)
+
+
+def test_wrong_component_is_not_created(mcp):
+    mcp("new_circuit")
+    first = mcp("add_component", type="Resistor", x=0, y=0, props={"Resistance": 470})
+    equal(first["props"]["Resistance"]["base_value"], 470)
+    for props, expected in (({"Resistence": "1 kΩ"}, "Properties of this component: "),
+                            ({"Resistance": "2k2"}, "invalid value"),
+                            ({"Resistance": "1 kΩ", "Show_id": "maybe"}, "'true' or 'false'"),
+                            ({"Resistance": None}, "must be a string"), ("Resistance", "must be an object")):
+        mcp.fails("add_component", expected, type="Resistor", x=80, y=0, props=props)
+    # The emulators only allow one at a time, so nothing can be left behind
+    mcp.fails("add_component", "file not found", type="QemuDevice", name="Esp32", x=0, y=0,
+              props={"Program": "/no/such/file.bin"})
+    esp = mcp("add_component", type="QemuDevice", name="Esp32", x=0, y=200)["id"]
+    equal([c["id"] for c in mcp("list_components")["components"]], [first["id"], esp])
+    mcp("undo")
+    equal([c["id"] for c in mcp("list_components")["components"]], [first["id"]])
+    mcp("undo")
+    equal(mcp("list_components")["components"], [])
+    mcp("redo")
+    equal([c["id"] for c in mcp("list_components")["components"]], [first["id"]])
+
+
+def test_messages_use_tool_names(mcp):
+    """Clients only know the tools, not the commands behind them."""
+    source = ROOT / "plugins/mcp/src"
+    commands = set(re.findall(r'"cmd":"(\w+\.\w+)"', (source / "mcptools.cpp").read_text(encoding="utf-8")))
+    assert len(commands) > 50, commands
+    texts = [re.sub(r'"cmd":"[^"]*"', "", (source / "mcptools.cpp").read_text(encoding="utf-8"))]
+    for path in source.glob("*.cpp"):
+        texts += re.findall(r'throw(?:"(?:\\.|[^"\\])*"|[^;"])*;', path.read_text(encoding="utf-8"))
+    assert len(texts) > 80, len(texts)
+    for text in texts:
+        assert not [c for c in commands if c in text], text
 
 
 def test_several_wires_on_a_pin(mcp):
@@ -315,13 +439,17 @@ def test_esp32_runs_micropython(mcp, tmp):
     mcp("set_power", on=False)
 
 
-def test_esp32c3_boots(mcp, tmp):
-    """The chip's own ROM reports on the serial port that there is no program."""
+def empty_esp32c3_image() -> bytes:
     image = bytearray(b"\xff" * 4 * 2**20)
     for offset in (0, 0x10000):   # Bootloader and application headers
         image[offset:offset + 8] = b"\xe9\x00\x02\x20\x00\x00\x00\x00"   # No segments
+    return bytes(image)
+
+
+def test_esp32c3_boots(mcp, tmp):
+    """The chip's own ROM reports on the serial port that there is no program."""
     firmware = tmp / "empty.bin"
-    firmware.write_bytes(image)
+    firmware.write_bytes(empty_esp32c3_image())
     for _ in range(60):   # A new device each time: starting must not depend on luck
         terminal = build_esp(mcp, "Esp32C3", firmware, "G21", "G20")
         equal(mcp("serial_read", id=terminal)["text"], "")   # Nothing from the previous circuit
@@ -336,11 +464,26 @@ def test_quit(mcp, app):
 
 
 def test_bad_firmware_is_reported(mcp, tmp):
-    path = tmp / "bad.bin"
-    path.write_bytes(b"not a flash image")
+    bad = tmp / "bad.bin"
+    bad.write_bytes(b"not a firmware image")
     mcp("new_circuit")
-    esp = mcp("add_component", type="QemuDevice", name="Esp32", x=0, y=0)["id"]
-    mcp("load_firmware", id=esp, path=str(path))
+    for device, expected in (("Esp32", "0x1000 bootloader.bin"), ("Esp32C3", "0x0 bootloader.bin"),
+                             ("Esp32S3", "0x0 bootloader.bin"), ("STM32F103C8", "objcopy")):
+        chip = mcp("add_component", type="QemuDevice", name=device, x=0, y=0)["id"]
+        mcp.fails("load_firmware", expected, id=chip, path=str(bad))
+        mcp.fails("load_firmware", expected, id=chip, path=str(BLINK_HEX))
+        mcp.fails("set_property", expected, id=chip, prop="Program", value=str(bad))
+        equal(mcp("get_property", id=chip, prop="Program")["value"], "")
+        mcp("remove_component", id=chip)
+
+
+def test_firmware_that_does_not_start(mcp, tmp):
+    firmware = tmp / "empty.bin"
+    firmware.write_bytes(empty_esp32c3_image())
+    mcp("new_circuit")
+    esp = mcp("add_component", type="QemuDevice", name="Esp32C3", x=0, y=0)["id"]
+    mcp("load_firmware", id=esp, path=str(firmware))
+    firmware.write_bytes(b"not a flash image")   # Changed after it was checked
     mcp.fails("sim_run_for", "did not start", ps=MS, timeout_ms=60000)
     mcp("set_power", on=False)
     equal(mcp("get_sim_state")["state"], "stopped")

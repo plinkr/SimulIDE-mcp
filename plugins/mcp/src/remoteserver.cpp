@@ -10,6 +10,8 @@
  ***************************************************************************/
 
 #include "remoteserver.h"
+#include "firmware.h"
+#include "propvalue.h"
 
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -18,6 +20,7 @@
 #include <QDialog>
 #include <QFile>
 #include <QFileInfo>
+#include <QDir>
 #include <QMessageBox>
 #include <QTimer>
 #include <QTreeWidgetItemIterator>
@@ -149,7 +152,7 @@ QJsonObject RemoteServer::dispatch( const QJsonObject& req )
     }
     catch( ... )
     {
-        return QJsonObject{ { "ok", false }, { "error", "internal error in " + cmd } };
+        return QJsonObject{ { "ok", false }, { "error", "internal error" } };
     }
     return QJsonObject{ { "ok", true }, { "result", result } };
 }
@@ -237,7 +240,66 @@ Pin* RemoteServer::findPin( const QString& id )
 void RemoteServer::requireStopped()
 {
     if( Simulator::self() && Simulator::self()->isRunning() )
-        throw QString( "simulation is running; power it off first (sim.power off)" );
+        throw QString( "simulation is running; power it off first with set_power {on: false}" );
+}
+
+static ComProperty* findProp( Component* comp, const QString& name )
+{
+    ComProperty* found = nullptr;
+    for( const propGroup& group : *comp->properties() )
+        for( ComProperty* p : group.propList )
+            if( p->name() == name ) found = p;      // The last one is the one that setPropStr() uses
+    return found;
+}
+
+static QString unknownProp( Component* comp, const QString& name )
+{
+    QStringList names;
+    for( const propGroup& group : *comp->properties() )
+        for( ComProperty* p : group.propList )
+            if( !( group.flags & groupHidden ) && !( p->flags() & propHidden ) && !p->name().isEmpty() )
+                names.append( p->name() );
+    return QString( "%1 has no property '%2'. Properties of this component: %3" )
+            .arg( comp->getUid(), name, names.join( ", " ) );
+}
+
+static QJsonObject propToJson( Component* comp, const QString& name )
+{
+    ComProperty* prop = findProp( comp, name );
+    if( !prop ) throw unknownProp( comp, name );
+
+    QJsonObject res{ { "value", prop->getValStr() } };
+    if( isNumeric( prop ) )
+    {
+        res["base_value"] = prop->getValue();
+        res["base_unit"]  = baseUnit( prop );
+    }
+    return res;
+}
+
+static QJsonObject setProp( Component* comp, const QString& name, const QJsonValue& value )
+{
+    if( !value.isString() && !value.isDouble() && !value.isBool() )
+        throw QString( "the value of property '%1' must be a string" ).arg( name );
+    QString text = value.toVariant().toString();
+
+    ComProperty* prop = findProp( comp, name );
+    if( !prop )
+    {
+        // Some components still accept old names, but they don't understand units
+        bool old = ( text == "true" || text == "false" ) && comp->setPropStr( name, text );
+        if( !old ) throw unknownProp( comp, name );
+        return QJsonObject{ { "value", text } };
+    }
+    text = normalizeValue( prop, text );
+
+    QemuDevice* dev = dynamic_cast<QemuDevice*>( comp );
+    if( dev && name == "Program" && !text.isEmpty() && !text.startsWith( ":/" ) )
+        checkFirmware( dev->name(), QFileInfo( Circuit::self()->getFilePath() ).absoluteDir().absoluteFilePath( text ) );
+
+    if( !comp->setPropStr( name, text ) )
+        throw QString( "property '%1' of %2 can not be changed" ).arg( name, comp->getUid() );
+    return propToJson( comp, name );
 }
 
 // Clearing the circuit pops a modal "save changes?" dialog when the title has
@@ -364,20 +426,34 @@ QJsonObject RemoteServer::cmdCompAdd( const QJsonObject& args )
     if( type.isEmpty() ) throw QString( "missing 'type' argument" );
     QString name = args.value( "name" ).toString();
     if( name.isEmpty() ) name = type;
+    if( args.contains( "props" ) && !args.value( "props" ).isObject() )
+        throw QString( "'props' must be an object, like {\"Resistance\": \"4.7 kΩ\"}" );
     int x = args.value( "x" ).toInt( 0 );
     int y = args.value( "y" ).toInt( 0 );
 
     Component* comp = Circuit::self()->createComponent( type, name, QPoint( x, y ) );
     if( !comp ) throw QString( "failed to create component of type '%1'" ).arg( type );
 
-    QJsonArray propErrors;
+    QStringList errors;
+    QJsonObject values;
     QJsonObject props = args.value( "props" ).toObject();
     for( auto it = props.constBegin(); it != props.constEnd(); ++it )
-        if( !comp->setPropStr( it.key(), it.value().toString() ) )
-            propErrors.append( it.key() );
-
+    {
+        try { values[it.key()] = setProp( comp, it.key(), it.value() ); }
+        catch( const QString& error ) { errors.append( error ); }
+    }
+    if( !errors.isEmpty() )     // Leave everything as it was: the client would not notice a wrong component
+    {
+        Circuit* circ = Circuit::self();
+        circ->beginUndoStep();
+        circ->removeComp( comp );
+        circ->endUndoStep();
+        circ->removeLastUndo();  // Removed
+        circ->removeLastUndo();  // Created
+        throw QString( "component not created: " + errors.join( "; " ) );
+    }
     QJsonObject res = compToJson( comp );
-    if( !propErrors.isEmpty() ) res["prop_errors"] = propErrors;
+    if( !values.isEmpty() ) res["props"] = values;
     return res;
 }
 
@@ -396,13 +472,12 @@ QJsonObject RemoteServer::cmdCompSetProp( const QJsonObject& args )
     Component* comp = getComp( args );
     QString prop = args.value( "prop" ).toString();
     if( prop.isEmpty() ) throw QString( "missing 'prop' argument" );
-    QString val = args.value( "value" ).toString();
+    if( !args.contains( "value" ) ) throw QString( "missing 'value' argument" );
 
-    if( !comp->setPropStr( prop, val ) )
-        throw QString( "property '%1' rejected by %2 (check name with comp.props)" )
-                .arg( prop, comp->getUid() );
-    return QJsonObject{ { "id", comp->getUid() }, { "prop", prop },
-                        { "value", comp->getPropStr( prop ) } };
+    QJsonObject res = setProp( comp, prop, args.value( "value" ) );
+    res["id"]   = comp->getUid();
+    res["prop"] = prop;
+    return res;
 }
 
 QJsonObject RemoteServer::cmdCompGetProp( const QJsonObject& args )
@@ -410,8 +485,10 @@ QJsonObject RemoteServer::cmdCompGetProp( const QJsonObject& args )
     Component* comp = getComp( args );
     QString prop = args.value( "prop" ).toString();
     if( prop.isEmpty() ) throw QString( "missing 'prop' argument" );
-    return QJsonObject{ { "id", comp->getUid() }, { "prop", prop },
-                        { "value", comp->getPropStr( prop ) } };
+    QJsonObject res = propToJson( comp, prop );
+    res["id"]   = comp->getUid();
+    res["prop"] = prop;
+    return res;
 }
 
 QJsonObject RemoteServer::cmdCompProps( const QJsonObject& args )
@@ -420,7 +497,7 @@ QJsonObject RemoteServer::cmdCompProps( const QJsonObject& args )
     QJsonObject props;
     for( const propGroup& group : *comp->properties() )
         for( ComProperty* p : group.propList )
-            props[p->name()] = p->getValStr();
+            if( !p->name().isEmpty() ) props[p->name()] = p->getValStr();   // Not the separators
     return QJsonObject{ { "id", comp->getUid() }, { "props", props } };
 }
 
@@ -606,6 +683,7 @@ QJsonObject RemoteServer::cmdMcuLoad( const QJsonObject& args )
 
     if( QemuDevice* dev = dynamic_cast<QemuDevice*>( comp ) )   // STM32, ESP32...
     {
+        checkFirmware( dev->name(), path );
         dev->setFirmware( path );
         return QJsonObject{ { "id", comp->getUid() }, { "program", dev->firmware() } };
     }
@@ -927,7 +1005,7 @@ void RemoteServer::runForPs( uint64_t ps, qint64 timeoutMs )
         if( wall.elapsed() > timeoutMs )
         {
             sim->runFor( 0 );                            // Forget the target and pause as soon as possible
-            throw QString( "run_for timed out after %1 ms (circuit time %2 ps, target %3 ps)"
+            throw QString( "sim_run_for timed out after %1 ms (circuit time %2 ps, target %3 ps)"
                           ": simulation is slower than requested wall time" )
                     .arg( timeoutMs ).arg( sim->circTime() ).arg( target );
         }
