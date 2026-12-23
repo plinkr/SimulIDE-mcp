@@ -69,6 +69,7 @@ class RemoteServer : public QObject
         QJsonObject cmdSerialSend( const QJsonObject& args );
         QJsonObject cmdSerialRead( const QJsonObject& args );
         QJsonObject cmdSerialPortOpen( const QJsonObject& args );
+        QJsonObject cmdDisplayRead( const QJsonObject& args );
         QJsonObject cmdInputKey( const QJsonObject& args );
         QJsonObject cmdViewScreenshot( const QJsonObject& args );
         QJsonObject cmdViewZoomFit( const QJsonObject& args );

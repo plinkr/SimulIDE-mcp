@@ -235,7 +235,7 @@ QByteArray McpServer::handleRpc( const QJsonValue& msg, bool& isNotification )
         result = QJsonObject{
             { "protocolVersion", clientVer },
             { "capabilities", QJsonObject{ { "tools", QJsonObject{ { "listChanged", false } } } } },
-            { "serverInfo", QJsonObject{ { "name", "simulide2" }, { "version", QCoreApplication::applicationVersion() } } },
+            { "serverInfo", QJsonObject{ { "name", "simulide2" }, { "version", QCoreApplication::applicationVersion() + "-" + MCP_VERSION } } },
             { "instructions",
               "Remote control for the SimulIDE 2 circuit simulator. Build circuits "
               "(add_component, connect_pins, set_property), load MCU firmware, power "

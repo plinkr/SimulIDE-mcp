@@ -12,6 +12,7 @@
 #include "remoteserver.h"
 #include "firmware.h"
 #include "propvalue.h"
+#include "textdisplay.h"
 
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -27,6 +28,8 @@
 #include <QImage>
 #include <QPainter>
 #include <QBuffer>
+#include <QClipboard>
+#include <QRegularExpression>
 
 #include "circuitwidget.h"
 #include "circuitview.h"
@@ -105,6 +108,7 @@ QJsonObject RemoteServer::dispatch( const QJsonObject& req )
         { "serialterm.send",    &RemoteServer::cmdSerialSend },
         { "serialterm.read",    &RemoteServer::cmdSerialRead },
         { "serialport.open",    &RemoteServer::cmdSerialPortOpen },
+        { "display.read",       &RemoteServer::cmdDisplayRead },
         { "input.key",          &RemoteServer::cmdInputKey },
         { "view.screenshot",    &RemoteServer::cmdViewScreenshot },
         { "view.zoom_fit",      &RemoteServer::cmdViewZoomFit },
@@ -225,6 +229,10 @@ Pin* RemoteServer::findPin( const QString& id )
     for( Pin* p : comp->getPins() )
     {
         if( !p ) continue;
+        QString shortId = p->pinId().mid( comp->getUid().size() );  // A few have no dash: Aip31068_i2c-1PinSDA
+        if( shortId.startsWith( '-' ) ) shortId.remove( 0, 1 );
+        if( shortId == name ) return p;
+
         QString label = p->getLabelText().trimmed();
         if( !label.isEmpty() )
         {
@@ -232,7 +240,7 @@ Pin* RemoteServer::findPin( const QString& id )
             if( isMcu && ( !("P"+label).compare( name, Qt::CaseInsensitive )
                         || !("R"+label).compare( name, Qt::CaseInsensitive ) ) ) return p;
         }
-        available.append( p->pinId().mid( dash+1 ) );
+        available.append( shortId );
     }
     throw QString( "pin not found: '%1'. Pins of this component: %2" ).arg( id, available.join( ", " ) );
 }
@@ -258,6 +266,14 @@ static Component* boardChip( Component* board )
         if( comp && comp->isMainComp() && isChip( comp ) ) return comp;
     }
     return nullptr;
+}
+
+// SimulIDE forgets that a button is pressed when it starts the simulation
+static void requireStarted()
+{
+    if( !Simulator::self()->isRunning() )
+        throw QString( "the simulation is off, so pressing would do nothing. Start it first, for example with"
+                       " sim_run_for {ps: 0}" );
 }
 
 static ComProperty* findProp( Component* comp, const QString& name )
@@ -372,6 +388,7 @@ QJsonObject RemoteServer::cmdPing( const QJsonObject& )
     return QJsonObject{
         { "app",     "SimulIDE" },
         { "version", QCoreApplication::applicationVersion() },
+        { "mcp_version", MCP_VERSION },
         { "pid",     QCoreApplication::applicationPid() },
         { "circuit", Circuit::self() ? Circuit::self()->getFilePath() : "" },
     };
@@ -606,6 +623,9 @@ QJsonObject RemoteServer::cmdCompFlip( const QJsonObject& args )
     return compToJson( comp );
 }
 
+// Not the one of McuPin: it raises interrupts, and crashes if the MCU was never powered on
+static bool inputState( IoPin* pin ) { return pin->IoPin::getInpState(); }
+
 QJsonObject RemoteServer::cmdCompPins( const QJsonObject& args )
 {
     Component* comp = getComp( args );
@@ -621,7 +641,7 @@ QJsonObject RemoteServer::cmdCompPins( const QJsonObject& args )
         };
         if( IoPin* io = dynamic_cast<IoPin*>( pin ) )   // v2: logic states for IO pins
         {
-            pj["input_state"]  = io->getInpState();
+            pj["input_state"]  = inputState( io );
             pj["output_state"] = io->getOutState();
         }
         pins.append( pj );
@@ -748,7 +768,7 @@ QJsonObject RemoteServer::cmdPinState( const QJsonObject& args )
     QJsonObject res{ { "pin", pin->pinId() }, { "voltage", pin->getVoltage() } };
     if( IoPin* io = dynamic_cast<IoPin*>( pin ) )
     {
-        res["input_state"]  = io->getInpState();
+        res["input_state"]  = inputState( io );
         res["output_state"] = io->getOutState();
     }
     return res;
@@ -781,6 +801,7 @@ QJsonObject RemoteServer::cmdInputPress( const QJsonObject& args )
     Component* comp = getComp( args );
     PushBase* pb = dynamic_cast<PushBase*>( comp );
     if( !pb ) throw QString( "component '%1' is not a push button" ).arg( comp->getUid() );
+    requireStarted();
     pb->onbuttonPressed();
     return QJsonObject{ { "done", true } };
 }
@@ -822,6 +843,14 @@ QJsonObject RemoteServer::cmdSerialRead( const QJsonObject& args )
                         { "text", st->receivedText( args.value( "clear" ).toBool( false ) ) } };
 }
 
+QJsonObject RemoteServer::cmdDisplayRead( const QJsonObject& args )
+{
+    Component* comp = getComp( args );
+    QJsonObject res = readTextDisplay( comp );
+    res["id"] = comp->getUid();
+    return res;
+}
+
 QJsonObject RemoteServer::cmdSerialPortOpen( const QJsonObject& args )
 {
     Component* comp = getComp( args );
@@ -851,6 +880,7 @@ QJsonObject RemoteServer::cmdInputKey( const QJsonObject& args )
     QString key = args.value( "key" ).toString();
     if( key.isEmpty() ) throw QString( "missing 'key' argument" );
     bool pressed = args.value( "pressed" ).toBool( true );
+    if( pressed ) requireStarted();
     emit Circuit::self()->keyEvent( key, pressed );
     return QJsonObject{ { "done", true } };
 }
@@ -1150,7 +1180,7 @@ QJsonObject RemoteServer::debugInfo()
         { "state",   stateNames.value( (int)ew->debugState(), "unknown" ) },
     };
     codeLine_t dl = ew->debugLine();
-    if( ew->debugStarted() && dl.lineNumber > 0 )   // m_debugLine is unset until a session runs
+    if( ew->debugStarted() && !dl.file.isEmpty() )  // Not set until the first step
     {
         res["line"]      = dl.lineNumber;
         res["line_file"] = dl.file;
@@ -1180,7 +1210,8 @@ QJsonObject RemoteServer::cmdDebugStart( const QJsonObject& args )
     if( !path.isEmpty() )
     {
         if( !QFile::exists( path ) ) throw QString( "file not found: " + path );
-        EditorWindow::self()->loadFile( path );
+        // With "/" also in Windows: with other path, breakpoints would never be reached
+        EditorWindow::self()->loadFile( QFileInfo( path ).absoluteFilePath() );
     }
     qint64 timeout = args.value( "timeout_ms" ).toInt( 90000 );
 
@@ -1204,6 +1235,13 @@ QJsonObject RemoteServer::cmdDebugStart( const QJsonObject& args )
                            " or no toolchain installed (check the app's output pane)" );
         QThread::msleep( 5 );
         QCoreApplication::processEvents();
+    }
+    if( ew->debugger()->flashToSourceSize() == 0 && !ew->debugFile().endsWith( ".as" ) ) // Scripts don't need it
+    {
+        ew->stop();
+        throw QString( "can not debug: no line of the source is related to the firmware. Without a compiler"
+                       " configured in SimulIDE, an .asm needs its .hex and its .lst, in the format of gpasm,"
+                       " in the same folder" );
     }
     return debugInfo();
 }
@@ -1232,7 +1270,11 @@ QJsonObject RemoteServer::cmdDebugStep( const QJsonObject& args )
     while( ew->debugStarted() && ew->debugState() != DBG_PAUSED )
     {
         if( wall.elapsed() > timeout )
-            throw QString( "step did not reach a pause within %1 ms" ).arg( timeout );
+        {
+            ew->pause();
+            throw QString( "no other source line was reached in %1 ms, the debugger is now paused. It can be"
+                           " a long delay, or code that is not in the source file" ).arg( timeout );
+        }
         QThread::msleep( 2 );
         QCoreApplication::processEvents();
     }
@@ -1317,6 +1359,18 @@ QJsonObject RemoteServer::cmdMcuRamWrite( const QJsonObject& args )
 // ---------------------------------------------------------------------------
 // v2: editing
 
+// Copying and pasting is the only way to add Components with new ids. This
+// leaves the clipboard of the user as it was.
+class ClipboardKeeper
+{
+    public:
+        ClipboardKeeper() : m_text( QApplication::clipboard()->text() ) {}
+        ~ClipboardKeeper() { QApplication::clipboard()->setText( m_text ); }
+
+    private:
+        QString m_text;
+};
+
 QJsonObject RemoteServer::cmdCompDuplicate( const QJsonObject& args )
 {
     requireStopped();
@@ -1328,6 +1382,7 @@ QJsonObject RemoteServer::cmdCompDuplicate( const QJsonObject& args )
     for( QGraphicsItem* item : circ->selectedItems() ) item->setSelected( false );
     comp->setSelected( true );
 
+    ClipboardKeeper keeper;
     circ->copy( comp->pos() );
     circ->paste( comp->pos() + QPointF( dx, dy ) );   // pasted items become the selection
 
@@ -1343,20 +1398,38 @@ QJsonObject RemoteServer::cmdCircuitImport( const QJsonObject& args )
     requireStopped();
     QString path = args.value( "path" ).toString();
     if( path.isEmpty() ) throw QString( "missing 'path' argument" );
+    if( !path.endsWith( ".sim2" ) && !path.endsWith( ".sim1" ) ) throw QString( "not a .sim2 file: " + path );
     QFile file( path );
     if( !file.open( QIODevice::ReadOnly | QIODevice::Text ) )
         throw QString( "cannot read: " + path );
+    QString doc = QString::fromUtf8( file.readAll() );
+
+    // Firmware is relative to that file, but it would be searched from the current circuit
+    static const QRegularExpression program( " Program=\"([^\":][^\"]*)\"" );
+    QDir folder = QFileInfo( path ).absoluteDir();
+    for( int from = 0; ; )
+    {
+        QRegularExpressionMatch match = program.match( doc, from );
+        if( !match.hasMatch() ) break;
+        QString absolute = QDir::cleanPath( folder.absoluteFilePath( match.captured( 1 ) ) );
+        if( QFileInfo::exists( absolute ) )
+            doc.replace( match.capturedStart( 1 ), match.capturedLength( 1 ), absolute );
+        from = match.capturedStart( 1 );
+    }
 
     Circuit* circ = Circuit::self();
-    int before = circ->compList()->size();
+    QList<Component*> before = *circ->compList();
+    for( QGraphicsItem* item : circ->selectedItems() ) item->setSelected( false );
 
-    QString doc = QString::fromUtf8( file.readAll() );
-    circ->beginUndoStep();
-    circ->importString( doc );         // merges into the current circuit (paste path)
-    circ->endUndoStep();
+    ClipboardKeeper keeper;
+    circ->copy( QPointF( 0, 0 ) );             // Nothing is selected: it just sets the origin
+    QApplication::clipboard()->setText( doc );
+    circ->paste( QPointF( args.value( "dx" ).toDouble(), args.value( "dy" ).toDouble() ) );
 
-    return QJsonObject{ { "path", path },
-                        { "components_added", circ->compList()->size() - before } };
+    QJsonArray added;
+    for( Component* comp : *circ->compList() )
+        if( !before.contains( comp ) ) added.append( compToJson( comp ) );
+    return QJsonObject{ { "path", path }, { "components", added } };
 }
 
 QJsonObject RemoteServer::cmdWireSetPoints( const QJsonObject& args )

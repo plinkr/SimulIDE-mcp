@@ -16,7 +16,7 @@
 // name, cmd, description, inputSchema (JSON Schema for the arguments object)
 static const char* TOOLS_JSON = R"TOOLS([
 {"name":"simulide_status","cmd":"ping",
- "description":"SimulIDE version, pid and currently open circuit.",
+ "description":"SimulIDE version, version of this MCP server, pid and currently open circuit.",
  "inputSchema":{"type":"object","properties":{}}},
 {"name":"quit_simulide","cmd":"app.quit",
  "description":"Quit the SimulIDE application. Unsaved changes in the circuit are discarded.",
@@ -104,7 +104,7 @@ static const char* TOOLS_JSON = R"TOOLS([
  "description":"Load firmware (.hex/.bin) into an MCU component or a development board, like bluepill or DevkitC (simulation must be off). STM32 needs a raw .bin, and ESP32 a .bin with the complete flash (bootloader, partitions and application).",
  "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"path":{"type":"string","description":"Absolute path to firmware file"}},"required":["id","path"]}},
 {"name":"press_button","cmd":"input.press",
- "description":"Press and hold a Push button component. Release with release_button.",
+ "description":"Press and hold a Push button component. Release with release_button. The simulation must be on (it can be paused); then advance some time, since the change is applied while it runs.",
  "inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
 {"name":"release_button","cmd":"input.release",
  "description":"Release a previously pressed Push button.",
@@ -113,7 +113,7 @@ static const char* TOOLS_JSON = R"TOOLS([
  "description":"Toggle a Switch component on or off.",
  "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"on":{"type":"boolean"}},"required":["id","on"]}},
 {"name":"send_key","cmd":"input.key",
- "description":"Send a key event to circuit components that react to keys (e.g. Push buttons with a shortcut, KeyPad).",
+ "description":"Send a key event to circuit components that react to keys (e.g. Push buttons with a shortcut). The simulation must be on.",
  "inputSchema":{"type":"object","properties":{"key":{"type":"string"},"pressed":{"type":"boolean"}},"required":["key"]}},
 {"name":"serial_send","cmd":"serialterm.send",
  "description":"Send text bytes into a SerialTerm component (as if typed into its terminal).",
@@ -121,6 +121,9 @@ static const char* TOOLS_JSON = R"TOOLS([
 {"name":"serial_read","cmd":"serialterm.read",
  "description":"Read the text received by a SerialTerm component (everything the circuit transmitted to it). Optionally clears the log.",
  "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"clear":{"type":"boolean"}},"required":["id"]}},
+{"name":"read_display","cmd":"display.read",
+ "description":"Read the text shown by a character LCD (Hd44780 or Aip31068_i2c), as a list of lines. 'on' is false while the program has it switched off, and then the lines are blank. Characters drawn by the program are shown as '□'. For graphic displays use screenshot.",
+ "inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
 {"name":"set_serial_port_open","cmd":"serialport.open",
  "description":"Open/close a SerialPort component's connection to its configured host serial port (set the port name first with set_property(id, 'Port', ...)).",
  "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"on":{"type":"boolean"}},"required":["id","on"]}},
@@ -173,7 +176,7 @@ static const char* TOOLS_JSON = R"TOOLS([
    "interval_ps":{"type":"number","description":"Spacing, default 1e6 (1 us)"},
    "timeout_ms":{"type":"integer","description":"Wall-clock cap per step, default 60000"}},"required":["pin"]}},
 {"name":"debug_start","cmd":"debug.start",
- "description":"Start a source-level debug session for the MCU: optionally open 'path' in the editor, compile it and upload to the MCU, then pause at the first line. Requires a toolchain configured in SimulIDE (e.g. SDCC/assembler) and an MCU in the circuit.",
+ "description":"Start a source-level debug session for the MCU: optionally open 'path' in the editor, compile it and upload to the MCU, then pause at the first line. Requires an MCU in the circuit (not STM32 or ESP32), and a toolchain configured in SimulIDE. Without a toolchain it works with an .asm that has its .hex and .lst (gpasm format) in the same folder.",
  "inputSchema":{"type":"object","properties":{
    "path":{"type":"string","description":"Source file to debug; omit to use the currently open editor document"},
    "timeout_ms":{"type":"integer","description":"Compile/start cap, default 90000"}}}},
@@ -211,8 +214,8 @@ static const char* TOOLS_JSON = R"TOOLS([
  "inputSchema":{"type":"object","properties":{
    "id":{"type":"string"},"dx":{"type":"number"},"dy":{"type":"number"}},"required":["id"]}},
 {"name":"import_circuit","cmd":"circuit.import",
- "description":"Merge a .sim2 file INTO the current circuit (unlike open_circuit, which replaces). Ids are remapped on collision (simulation must be off).",
- "inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}},
+ "description":"Merge a .sim2 file INTO the current circuit (unlike open_circuit, which replaces). All its components get new ids, returned in the same order as in the file; use dx and dy to place them beside the current ones (simulation must be off).",
+ "inputSchema":{"type":"object","properties":{"path":{"type":"string"},"dx":{"type":"number"},"dy":{"type":"number"}},"required":["path"]}},
 {"name":"set_wire_points","cmd":"wire.set_points",
  "description":"Re-route a wire: replace its bend points with a flat [x1,y1,x2,y2,...] polyline (scene coords, snapped to grid), starting and ending at the connected pins (simulation must be off).",
  "inputSchema":{"type":"object","properties":{

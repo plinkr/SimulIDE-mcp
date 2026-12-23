@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import re
+import shutil
 import socket
 import sys
 import threading
@@ -21,6 +22,9 @@ from app import App, run_main
 ROOT = Path(__file__).resolve().parents[2]
 BLINK_HEX = Path(__file__).with_name("pic16f877_blink.hex")
 STM32_ECHO = ROOT / "plugins/stm32/resources/STM32/examples/serial_echo/stm32_serial_echo.sim2"
+PIC_EXAMPLES = ROOT / "plugins/pic/resources/PIC/examples"
+AVR_COUNTER = ROOT / "plugins/avr/resources/AVR/examples/mega328/mega328_usart/avr_usart-sender.hex"
+I51_BLINK = ROOT / "plugins/i51/resources/MCS51/examples/mcs-51_blink/mcs-51_blink.hex"
 STM32_BIN = next(STM32_ECHO.parent.rglob("serial_echo.ino.bin"))
 MICROPYTHON_URL = "https://micropython.org/resources/firmware/ESP32_GENERIC-20260824-v1.29.0.bin"
 MICROPYTHON_SHA256 = "e67ad6015a0a504c1fec9aa9bbf589d0432ed28e62546f4f8dd8a147f8bd95f6"
@@ -82,7 +86,10 @@ def test_protocol(mcp):
     equal(info["serverInfo"]["name"], "simulide2")
     assert info["serverInfo"]["version"].startswith("2.1.0"), info
     tools = mcp.rpc("tools/list")["tools"]
-    equal(len(tools), 60)
+    equal(len(tools), 61)
+    status = mcp("simulide_status")
+    assert re.fullmatch(r"mcp\d+", status["mcp_version"]), status
+    assert info["serverInfo"]["version"].endswith("-" + status["mcp_version"]), info
     assert all(t["description"] and t["inputSchema"] for t in tools)
     mcp.fails("no_such_tool", "unknown tool")
 
@@ -248,6 +255,207 @@ def test_wrong_component_is_not_created(mcp):
     equal(mcp("list_components")["components"], [])
     mcp("redo")
     equal([c["id"] for c in mcp("list_components")["components"]], [first["id"]])
+
+
+def test_every_component_can_be_read(mcp):
+    """Reading the pins of an MCU that was never powered on used to crash."""
+    count = 0
+    for entry in mcp("list_library")["library"]:
+        mcp("new_circuit")
+        try:
+            component = mcp("add_component", type=entry["type"], name=entry["name"], x=0, y=0)["id"]
+        except ToolError:
+            continue
+        mcp("get_properties", id=component)
+        for pin in mcp("get_pins", id=component)["pins"][:4]:
+            mcp("read_pin_state", pin=pin["pin"])
+        count += 1
+    assert count > 260, count
+
+
+def test_buttons_keys_and_current(mcp):
+    res = build_divider(mcp, "Resistor", Resistance="4 kΩ")   # 1 mA
+    volt = next(c["id"] for c in mcp("list_components")["components"] if c["type"] == "Fixed Voltage")
+    push = mcp("add_component", type="Push", x=0, y=200, props={"Key": "a"})["id"]
+    switch = mcp("add_component", type="Switch", x=200, y=200)["id"]
+    load = mcp("add_component", type="Resistor", x=100, y=300, props={"Resistance": "1 kΩ"})["id"]
+    ground = mcp("add_component", type="Ground", x=200, y=400)["id"]
+    for start, end in ((f"{volt}-outnod", f"{push}-pinP0"), (f"{push}-switch0pinN", f"{switch}-pinP0"),
+                       (f"{switch}-switch0pinN", f"{load}-lPin"), (f"{load}-rPin", f"{ground}-Gnd")):
+        mcp("connect_pins", start=start, end=end)
+    mcp("set_display", animate_current=True)
+
+    def output():
+        mcp("sim_run_for", ps=100 * MS)
+        return round(mcp("read_voltage", pin=f"{load}-lPin")["voltage"], 1)
+
+    mcp.fails("press_button", "simulation is off", id=push)
+    mcp.fails("send_key", "simulation is off", key="a")
+    equal(output(), 0)
+    near(abs(mcp("read_current", pin=f"{res}-lPin")["current"]), 1e-3, 1e-5)
+    mcp("press_button", id=push)
+    equal(output(), 0)   # The switch is still open
+    mcp("set_switch", id=switch, on=True)
+    equal(output(), 5)
+    near(abs(mcp("read_current", pin=f"{load}-lPin")["current"]), 5e-3, 5e-5)
+    mcp("release_button", id=push)
+    equal(output(), 0)
+    mcp("send_key", key="a", pressed=True)
+    equal(output(), 5)
+    mcp("send_key", key="a", pressed=False)
+    equal(output(), 0)
+    mcp.fails("press_button", "not a push button", id=res)
+    mcp.fails("set_switch", "not a switch", id=res, on=True)
+    mcp("set_power", on=False)
+
+
+def test_tunnel_duplicate_and_import(mcp, tmp):
+    res = build_divider(mcp, "Resistor", Resistance="1 kΩ")
+    path = tmp / "divider.sim2"
+    mcp("save_circuit", path=str(path))
+    copy = mcp("duplicate_component", id=res)["id"]
+    equal(mcp("get_property", id=copy, prop="Resistance")["base_value"], 1000)
+    ends = [mcp("add_component", type="Tunnel", x=x, y=200, props={"Name": "half"})["id"] for x in (0, 200)]
+    mcp("connect_pins", start=f"{ends[0]}-pin", end=f"{res}-lPin")
+    mcp("connect_pins", start=f"{ends[1]}-pin", end=f"{copy}-lPin")
+    mcp("sim_run_for", ps=MS)
+    near(mcp("read_voltage", pin=f"{copy}-rPin")["voltage"], 2.5, 0.01)
+    mcp("set_power", on=False)
+    before = {c["id"] for c in mcp("list_components")["components"]}
+    added = mcp("import_circuit", path=str(path), dx=400, dy=80)["components"]
+    equal([c["type"] for c in added], ["Fixed Voltage", "Resistor", "Resistor", "Ground"])
+    equal((added[0]["x"], added[0]["y"]), (200, 80))
+    ids = {c["id"] for c in added}
+    assert len(ids) == 4 and not ids & before, (ids, before)
+    equal({c["id"] for c in mcp("list_components")["components"]}, ids | before)
+    mcp("sim_run_for", ps=MS)   # It is a separate circuit, and it works
+    near(mcp("read_voltage", pin=f"{added[2]['id']}-lPin")["voltage"], 2.5, 0.01)
+    mcp("set_power", on=False)
+    mcp("undo")
+    equal({c["id"] for c in mcp("list_components")["components"]}, before)
+
+
+def test_import_keeps_the_firmware(mcp, tmp):
+    mcu, _, _ = build_blink(mcp)
+    mcp("load_firmware", id=mcu, path=str(BLINK_HEX))
+    path = tmp / "folder" / "blink.sim2"
+    path.parent.mkdir()
+    mcp("save_circuit", path=str(path))
+    mcp("new_circuit")
+    added = mcp("import_circuit", path=str(path))["components"]
+    mcu = next(c["id"] for c in added if c["type"] == "MCU")
+    mcp("sim_run_for", ps=250 * MS, timeout_ms=120000)
+    equal(mcp("read_pin_state", pin=f"{mcu}-PB1")["output_state"], True)
+    mcp("set_power", on=False)
+
+
+def test_avr_counts(mcp):
+    """Sends a counter by the serial port and to PORTB, every 500 ms."""
+    mcp("new_circuit")
+    mcu = mcp("add_component", type="MCU", name="mega328", x=0, y=0)["id"]
+    terminal = mcp("add_component", type="SerialTerm", x=-300, y=0, props={"Baudrate": "9600"})["id"]
+    mcp("connect_pins", start=f"{mcu}-PD1", end=f"{terminal}-pin1")
+    mcp("load_firmware", id=mcu, path=str(AVR_COUNTER))
+    mcp("sim_run_for", ps=250 * MS, timeout_ms=60000)
+    for count in range(4):
+        equal(int(mcp("read_bus", pins=[f"{mcu}-PB{i}" for i in range(6)])["value"]), count)
+        equal(mcp("read_ram", addr=0x25, len=1)["data_hex"], f"{count:02x}")   # PORTB
+        mcp("sim_run_for", ps=500 * MS, timeout_ms=60000)
+    equal(mcp("serial_read", id=terminal)["text"], "\x00\x01\x02\x03\x04")
+    mcp("set_power", on=False)
+
+
+def test_8051_blinks(mcp):
+    mcp("new_circuit")
+    mcu = mcp("add_component", type="MCU", name="8051", x=0, y=0)["id"]
+    volt = mcp("add_component", type="Fixed Voltage", x=-200, y=0,
+               props={"Voltage": "5 V", "Out": "true"})["id"]
+    mcp("connect_pins", start=f"{volt}-outnod", end=f"{mcu}-PORTEEA")   # Use the internal memory
+    mcp("load_firmware", id=mcu, path=str(I51_BLINK))
+    wave = mcp("capture_waveform", pin=f"{mcu}-PORT10", samples=60, interval_ps=20 * MS)
+    levels = "".join("1" if v > 2.5 else "0" for v in wave["voltages"])
+    changes = [m.start() for m in re.finditer("(?<=0)1|(?<=1)0", levels)]
+    halves = [b - a for a, b in zip(changes, changes[1:])]   # 260 ms each
+    assert len(halves) >= 3 and all(12 <= h <= 14 for h in halves), levels
+    mcp("set_power", on=False)
+
+
+def test_text_displays(mcp):
+    mcp("open_circuit", path=str(PIC_EXAMPLES / "16f690/lcd_test-p16f690/lcd_test-p16f690.sim1"))
+    lcd = next(c["id"] for c in mcp("list_components")["components"] if c["type"] == "Hd44780")
+    equal(mcp("read_display", id=lcd)["on"], False)
+    seen = []
+    for _ in range(60):
+        mcp("sim_run_for", ps=200 * MS, timeout_ms=60000)
+        lines = [line.rstrip() for line in mcp("read_display", id=lcd)["lines"]]
+        if not seen or seen[-1] != lines:
+            seen.append(lines)
+        if lines[0] == "Cursor OFF":
+            break
+    print("   ", seen)
+    for expected in (["START TEST", "DISPLAY ON"], ["Cursor ON", ""], ["Cursor OFF", ""]):
+        assert expected in seen, seen
+    mcp("set_power", on=False)
+
+    mcp("new_circuit")
+    add = lambda kind, x, y, name=None, **props: mcp(
+        "add_component", type=kind, name=name or kind, x=x, y=y, props=props)["id"]
+    mcu, lcd = add("QemuDevice", 0, 0, "STM32F103C8"), add("Aip31068_i2c", 300, 0)
+    volt = add("Fixed Voltage", -300, 0, Voltage="3.3 V", Out="true")
+    for y, mcu_pin, lcd_pin in ((-80, "PB6", "PinSCL"), (-120, "PB7", "PinSDA")):
+        pull_up = add("Resistor", 200, y, Resistance="4.7k")
+        mcp("connect_pins", start=f"{volt}-outnod", end=f"{pull_up}-lPin")
+        mcp("connect_pins", start=f"{pull_up}-rPin", end=f"{lcd}-{lcd_pin}")
+        mcp("connect_pins", start=f"{mcu}-{mcu_pin}", end=f"{lcd}-{lcd_pin}")
+    mcp("load_firmware", id=mcu, path=str(next((ROOT / "plugins/stm32").rglob("i2c_lcd.ino.bin"))))
+    mcp("sim_run_for", ps=600 * MS, timeout_ms=60000)
+    equal(mcp("read_display", id=lcd)["lines"], ["   Hello, world!", " " * 16])
+    mcp.fails("read_display", "not a text display", id=mcu)
+    mcp("set_power", on=False)
+
+
+def test_debugger(mcp, tmp):
+    """The firmware is already compiled, so no compiler is needed."""
+    example = PIC_EXAMPLES / "12F683/PWM_switch_Pic12F683/PWM_Switch_Pic12F683"
+    source = tmp / "pwm.asm"
+    for suffix in (".asm", ".hex", ".lst"):
+        shutil.copy(example.with_suffix(suffix), source.with_suffix(suffix))
+    code = source.read_text(errors="replace").splitlines()
+    mcp("new_circuit")
+    mcp.fails("debug_start", "debugger failed to start", path=str(source))   # No MCU
+    mcp("add_component", type="MCU", name="p12F683", x=0, y=0)
+    mcp("debug_start", path=str(source))
+    lines = [mcp("debug_step") for _ in range(6)]
+    equal([line["state"] for line in lines], ["paused"] * 6)
+    text = [code[line["line"] - 1].split(";")[0].split() for line in lines]
+    print("   ", text)
+    assert ["MOVLW", "b'01100001'"] in text and ["MOVWF", "OSCCON"] in text, text
+    target = next(i for i, line in enumerate(code, 1) if re.match(r"\s+CLRF\s+GPIO\b", line))
+    equal(mcp("debug_breakpoints", lines=[target])["breakpoints"], [target])
+    mcp("debug_run")
+    for _ in range(50):
+        state = mcp("debug_state")
+        if state["state"] == "paused":
+            break
+        time.sleep(0.1)
+    equal((state["state"], state["line"]), ("paused", target))
+    mcp("debug_breakpoints", lines=[])
+    mcp("debug_run")
+    equal(mcp("debug_state")["state"], "running")
+    equal(mcp("debug_pause")["state"], "paused")
+    mcp("debug_stop")
+    equal(mcp("debug_state")["started"], False)
+    equal(mcp("get_sim_state")["state"], "stopped")
+    # This listing has other format: it used to start, and then every step timed out
+    i51 = tmp / "i51"
+    i51.mkdir()
+    for suffix in (".asm", ".hex", ".lst"):
+        shutil.copy(I51_BLINK.with_suffix(suffix), i51)
+    mcp("new_circuit")
+    mcp("add_component", type="MCU", name="8051", x=0, y=0)
+    mcp.fails("debug_start", "no line of the source", path=str(i51 / "mcs-51_blink.asm"))
+    equal(mcp("debug_state")["started"], False)
+    equal(mcp("get_sim_state")["state"], "stopped")
 
 
 def test_messages_use_tool_names(mcp):
@@ -594,6 +802,17 @@ def test_esp32c3_boots(mcp, tmp):
         equal(mcp("serial_read", id=terminal)["text"], "")   # Nothing from the previous circuit
         wait_for_text(mcp, terminal, "rst:0x", step=5 * MS)
         mcp("set_power", on=False)
+
+
+def test_esp32s3_boots(mcp, tmp):
+    firmware = tmp / "empty.bin"
+    firmware.write_bytes(empty_esp32c3_image())   # The chip number is not checked before the message
+    wait_for_text(mcp, build_esp(mcp, "Esp32S3", firmware, "G43", "G44"), "rst:0x")
+    mcp("set_power", on=False)
+    board, terminal = build_board(mcp, "Esp32S3_devkitC", "TX", "RX", "115200")
+    mcp("load_firmware", id=board, path=str(firmware))
+    wait_for_text(mcp, terminal, "rst:0x")
+    mcp("set_power", on=False)
 
 
 def test_quit(mcp, app):

@@ -93,7 +93,6 @@ class MAINMODULE_EXPORT Circuit : public QGraphicsScene
         Pin* findPin( QString id );
 
         void loadCircuit( QString filePath );
-        void importString( QString doc ) { loadStrDoc( doc ); } // Add the Components in doc to current Circuit
         bool saveCircuit( QString filePath );
 
         QString newSceneId() { return QString::number(++m_seqNumber); }
